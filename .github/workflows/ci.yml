@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1
+
+      - name: Compile-check and run Lua 5.1 tests
+        run: |
+          luac5.1 -p lua/barad/init.lua barad_watch.lua tests/barad_test.lua
+          lua5.1 tests/barad_test.lua
+
+      - name: Validate config with real Rex CLI
+        run: |
+          curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sudo sh -s -- --tarball
+          cat > /tmp/ci-rex-init.lua <<'LUA'
+          package.path = "${{ github.workspace }}/lua/?.lua;${{ github.workspace }}/lua/?/init.lua;" .. package.path
+          require("barad").setup({})
+          LUA
+          rex config check /tmp/ci-rex-init.lua
