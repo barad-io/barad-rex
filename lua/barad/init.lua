@@ -18,22 +18,25 @@ local MAX_PICK_ITEMS = 2000
 
 local DEFAULT_LEADER = "alt+cmd+b"
 local LEADER_MODE = "barad"
+local DEFAULT_SYNC_OPEN_LIMIT = 8
 
+-- Default leader HUD entries (shown by Rex's native key-mode HUD).
+-- Sign-in is intentionally omitted here: every Barad action automatically
+-- prompts `barad login` when signed out, and `Barad: Sign In` remains
+-- available in Rex's command palette.
 local LEADER_ENTRIES = {
   { slot = "switch",  key = "p", title = "Switch Session…",    subtitle = "Pick or open a Barad tab",      hint = "Ctrl+P",    icon = "server",   action = "barad_switch" },
   { slot = "new",     key = "n", title = "New Session…",       subtitle = "Create a cloud workspace",      hint = "/new",      icon = "plus",     action = "barad_new" },
+  { slot = "sync",    key = "r", title = "Sync Sidebar",       subtitle = "Populate & refresh Barad tabs", hint = "sync",      icon = "folder",   action = "barad_sync" },
   { slot = "actions", key = ",", title = "Session Settings…",  subtitle = "Rename, move, share, archive",  hint = "/settings", icon = "gear",     action = "barad_actions" },
   { slot = "shell",   key = "s", title = "Open VM Shell Split",subtitle = "Attach shell (or Cmd+D)",       hint = "/shell",    icon = "terminal", action = "barad_shell" },
-  { slot = "login",   key = "l", title = "Sign In",            subtitle = "Authenticate with Barad",       hint = "/login",    icon = "person",   action = "barad_login" },
-  { slot = "sync",    key = "r", title = "Sync Sidebar",       subtitle = "Refresh tab labels & sections", hint = "sync",      icon = "clock",    action = "barad_sync" },
 }
 
 local DEFAULT_KEY_SUFFIXES = {
   switch = "p",   -- mirrors Ctrl+P (/sessions) in barad TUI
   new = "n",      -- mirrors /new
+  sync = "r",     -- populate & sync sidebar tabs
   actions = ",",  -- mirrors /settings and Cmd+,
-  login = "l",    -- mirrors /login
-  sync = "r",     -- refresh sidebar labels & sections
 }
 
 local DEFAULT_SPLIT_BINDINGS = {
@@ -649,7 +652,10 @@ local function select_rex_window(ctx, rex_session_id, window_id)
 end
 
 -- Open a Barad session in Rex, or focus/reconcile its existing tab.
-local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
+-- Pass open_opts = { focus = false } to populate background sidebar tabs
+-- without stealing focus from the caller's active window.
+local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id, open_opts)
+  local should_focus = not (type(open_opts) == "table" and open_opts.focus == false)
   local wlabel = window_label_for(cfg, session, projects_by_id)
   local blabel = tui_block_label(session)
   local desired_section = (cfg.section_mode ~= "current")
@@ -667,7 +673,7 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
           session_id = rex_sid,
           window_id = existing.window_id,
           to_session_id = dest_sid,
-          focus = true,
+          focus = should_focus,
         })
         if terr == nil then
           rex_sid = dest_sid
@@ -692,7 +698,9 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       })
       existing.block_label = blabel
     end
-    select_rex_window(ctx, rex_sid, existing.window_id)
+    if should_focus then
+      select_rex_window(ctx, rex_sid, existing.window_id)
+    end
     return {
       action = "focused",
       barad_session_id = session.session_id,
@@ -720,7 +728,7 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       session_id = target_sid,
       window_label = wlabel,
       layout = layout,
-      focus = true,
+      focus = should_focus,
     })
     if not w then
       error("Failed to open Barad tab: " .. tostring(err), 0)
@@ -758,7 +766,7 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       label = blabel,
     })
   end
-  if new_wid then
+  if should_focus and new_wid then
     select_rex_window(ctx, target_sid, new_wid)
   end
 
@@ -962,7 +970,17 @@ local function prompt_login_flow(cfg, ctx, ws)
   return pane
 end
 
-local function build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new)
+local function count_open_tui_tabs(open_by_barad_id)
+  local n = 0
+  for _, entry in pairs(open_by_barad_id) do
+    if entry.kind == "tui" then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new, sync_limit)
   local items = {}
   if include_new then
     items[#items + 1] = {
@@ -973,6 +991,17 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
         or "Create a new cloud workspace in Rex",
       icon = "plus",
     }
+    -- On first use (no Barad tabs open yet and multiple sessions exist), offer
+    -- one-click sidebar population right from the switcher.
+    if #sessions >= 2 and count_open_tui_tabs(open_by_barad_id) == 0 then
+      local n = math.min(#sessions, sync_limit or DEFAULT_SYNC_OPEN_LIMIT)
+      items[#items + 1] = {
+        id = "__sync__",
+        title = "Populate sidebar (" .. tostring(n) .. " sessions)",
+        subtitle = "Open recent Barad sessions across Rex project sections ($0/idle)",
+        icon = "folder",
+      }
+    end
   end
 
   local limit = MAX_PICK_ITEMS - #items
@@ -1004,8 +1033,8 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
   return items
 end
 
-local function pick_session(sessions, projects_by_id, open_by_barad_id, title, include_new)
-  local items = build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new)
+local function pick_session(sessions, projects_by_id, open_by_barad_id, title, include_new, sync_limit)
+  local items = build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new, sync_limit)
   if #items == 0 then
     return nil, "empty", nil
   end
@@ -1217,6 +1246,8 @@ end
 -- Action implementations
 -- ---------------------------------------------------------------------------
 
+local run_sync -- forward declaration for `__sync__` row in run_switch
+
 local function run_switch(cfg, ctx, args)
   local ws = scan_workspace(ctx)
   local sessions, skind, smsg = fetch_sessions(cfg, {
@@ -1247,13 +1278,17 @@ local function run_switch(cfg, ctx, args)
     projects_by_id,
     ws.open_by_barad_id,
     "Barad: Switch Session",
-    true
+    true,
+    cfg.sync_open_limit
   )
   if not picked then
     return handle_ui_miss(why, detail)
   end
   if picked == "__new__" then
     return new_session_wizard(cfg, ctx, { project = args.project }, ws)
+  end
+  if picked == "__sync__" then
+    return run_sync(cfg, ctx, { project = args.project })
   end
 
   local target = find_session(sessions, picked)
@@ -1803,9 +1838,9 @@ local function run_actions(cfg, ctx, args)
   return nil
 end
 
-local function run_sync(cfg, ctx, args)
+run_sync = function(cfg, ctx, args)
   local ws = scan_workspace(ctx)
-  local sessions, skind, smsg = fetch_sessions(cfg, {})
+  local sessions, skind, smsg = fetch_sessions(cfg, { project = args.project })
   if skind == "auth" then
     return prompt_login_flow(cfg, ctx, ws)
   elseif skind ~= nil then
@@ -1816,12 +1851,21 @@ local function run_sync(cfg, ctx, args)
     error(pmsg, 0)
   end
 
+  -- First-run onboarding: if the user has zero Barad sessions and runs Sync
+  -- interactively, take them straight into creating their first session.
+  if #sessions == 0 and has_interactive_client(ctx) then
+    return new_session_wizard(cfg, ctx, { project = args.project }, ws)
+  end
+
   local by_id = {}
   for i = 1, #sessions do
     by_id[sessions[i].session_id] = sessions[i]
   end
 
+  local had_open_tabs = count_open_tui_tabs(ws.open_by_barad_id) > 0
   local updated, moved, opened = 0, 0, 0
+
+  -- 1. Reconcile already-open Barad tabs (labels & project sections).
   for barad_id, entry in pairs(ws.open_by_barad_id) do
     local s = by_id[barad_id]
     if s and entry.kind == "tui" then
@@ -1870,14 +1914,57 @@ local function run_sync(cfg, ctx, args)
     end
   end
 
-  if args.open_active == true then
+  -- 2. Populate Barad sessions into the Rex sidebar.
+  -- `open` modes:
+  --   "recent" (default): open all active/working/auth-required sessions plus
+  --     most recent sessions up to `limit` (default `cfg.sync_open_limit`, 8).
+  --   "active": open only active/working/auth-required sessions.
+  --   "all": open every Barad session.
+  --   "none": reconcile existing tabs only without opening new tabs.
+  local open_mode = args.open
+  if not is_non_empty(open_mode) then
+    if args.open_active == true then
+      open_mode = "active"
+    elseif args.open_active == false then
+      open_mode = "none"
+    else
+      open_mode = "recent"
+    end
+  end
+  local target_limit = (type(args.limit) == "number" and args.limit >= 0)
+    and math.floor(args.limit)
+    or cfg.sync_open_limit
+
+  if open_mode ~= "none" then
+    local total_open = count_open_tui_tabs(ws.open_by_barad_id)
+    local first_opened = nil
     for i = 1, #sessions do
       local s = sessions[i]
-      local _, _, is_active = session_status(s)
-      if is_active and not ws.open_by_barad_id[s.session_id] then
-        open_or_focus_session(cfg, ctx, ws, s, projects_by_id)
-        opened = opened + 1
+      if not ws.open_by_barad_id[s.session_id] then
+        local _, _, is_active = session_status(s)
+        local should_open = false
+        if open_mode == "all" then
+          should_open = true
+        elseif open_mode == "active" then
+          should_open = is_active
+        else
+          -- "recent": always include active sessions, plus top sessions up to target_limit
+          should_open = is_active or (total_open < target_limit)
+        end
+        if should_open then
+          local opened_res = open_or_focus_session(cfg, ctx, ws, s, projects_by_id, { focus = false })
+          if not first_opened then
+            first_opened = opened_res
+          end
+          opened = opened + 1
+          total_open = total_open + 1
+        end
       end
+    end
+    -- On first run (no Barad tabs were open beforehand), jump straight into the
+    -- highest-priority session so the user immediately sees Barad in Rex.
+    if not had_open_tabs and first_opened and is_non_empty(first_opened.rex_session_id) and is_non_empty(first_opened.window_id) then
+      select_rex_window(ctx, first_opened.rex_session_id, first_opened.window_id)
     end
   end
 
@@ -1970,6 +2057,38 @@ local function expand_home(path)
   return path
 end
 
+local function file_exists(path)
+  if type(io) ~= "table" or type(io.open) ~= "function" then
+    return false
+  end
+  local f = io.open(path, "r")
+  if f then
+    f:close()
+    return true
+  end
+  return false
+end
+
+-- Locate `barad` automatically when `opts.bin` is omitted so macOS GUI Rex
+-- launches (which often have a minimal PATH) work with zero manual config.
+local function detect_barad_bin()
+  local home = (type(os) == "table" and os.getenv) and os.getenv("HOME") or nil
+  local candidates = {}
+  if is_non_empty(home) then
+    local h = home:gsub("/+$", "")
+    candidates[#candidates + 1] = h .. "/.local/bin/barad"
+    candidates[#candidates + 1] = h .. "/go/bin/barad"
+  end
+  candidates[#candidates + 1] = "/opt/homebrew/bin/barad"
+  candidates[#candidates + 1] = "/usr/local/bin/barad"
+  for i = 1, #candidates do
+    if file_exists(candidates[i]) then
+      return candidates[i]
+    end
+  end
+  return "barad"
+end
+
 local function build_config(opts)
   opts = type(opts) == "table" and opts or {}
   local split = type(opts.shell_split) == "table" and opts.shell_split or {}
@@ -1985,13 +2104,17 @@ local function build_config(opts)
   if leader_style ~= "mode" and leader_style ~= "palette" and leader_style ~= "sequence" then
     leader_style = "mode"
   end
-  local bin = is_non_empty(opts.bin) and expand_home(trim(opts.bin)) or "barad"
+  local bin = is_non_empty(opts.bin) and expand_home(trim(opts.bin)) or detect_barad_bin()
+  local sync_open_limit = (type(opts.sync_open_limit) == "number" and opts.sync_open_limit >= 0)
+    and math.floor(opts.sync_open_limit)
+    or DEFAULT_SYNC_OPEN_LIMIT
   local cfg = {
     bin = bin,
     timeout = (type(opts.timeout) == "number" and opts.timeout > 0) and opts.timeout or 15,
     section_mode = mode,
     section_label = is_non_empty(opts.section_label) and opts.section_label or "Barad",
     section_prefix = (type(opts.section_prefix) == "string") and opts.section_prefix or "Barad · ",
+    sync_open_limit = sync_open_limit,
     leader = is_non_empty(opts.leader) and trim(opts.leader) or DEFAULT_LEADER,
     leader_style = leader_style,
     split_opens_shell = (opts.split_opens_shell == nil) and true or (opts.split_opens_shell == true),
@@ -2068,7 +2191,7 @@ function M.setup(opts, _ctx)
 
   rex.action({
     name = "barad_shell",
-    title = "Barad: Open Shell Split",
+    title = "Barad: Open VM Shell Split",
     description = "Open an interactive VM shell split beside a Barad session; closing the split preserves $0/idle.",
     category = "Barad",
     keywords = "barad shell ssh vm terminal split",
@@ -2085,7 +2208,7 @@ function M.setup(opts, _ctx)
 
   rex.action({
     name = "barad_actions",
-    title = "Barad: Session Settings & Actions…",
+    title = "Barad: Session Settings…",
     description = "Rename, move across projects, wake, stop, share, sign in, or archive a Barad session.",
     category = "Barad",
     keywords = "barad settings rename move project wake stop share archive login",
@@ -2100,10 +2223,13 @@ function M.setup(opts, _ctx)
   rex.action({
     name = "barad_sync",
     title = "Barad: Sync Sidebar",
-    description = "Refresh open Barad tab labels and project sections in Rex's sidebar.",
+    description = "Populate recent Barad sessions into Rex sidebar sections and refresh open tab labels.",
     category = "Barad",
-    keywords = "barad sync refresh sidebar tabs sections labels",
+    keywords = "barad sync refresh populate sidebar tabs sections labels",
     args = {
+      open = "string?",
+      limit = "integer?",
+      project = "string?",
       open_active = "boolean?",
     },
     run = function(ctx, args)
