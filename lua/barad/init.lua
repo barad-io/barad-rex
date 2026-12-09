@@ -16,25 +16,7 @@ local DEFAULT_PROJECT_ID = "default"
 local MAX_LABEL_BYTES = 128
 local MAX_PICK_ITEMS = 2000
 
-local DEFAULT_LEADER = "alt+cmd+b"
-local LEADER_MODE = "barad"
-
--- Default leader HUD entries (shown by Rex's native key-mode HUD).
--- Sign-in is intentionally omitted here: every Barad action automatically
--- prompts `barad login` when signed out, and `Barad: Sign In` remains
--- available in Rex's command palette.
-local LEADER_ENTRIES = {
-  { slot = "switch",  key = "p", title = "Switch Session…",     subtitle = "Pick or open a Barad tab",     hint = "Ctrl+P",    icon = "server",   action = "barad_switch" },
-  { slot = "new",     key = "n", title = "New Session…",        subtitle = "Create a cloud workspace",     hint = "/new",      icon = "plus",     action = "barad_new" },
-  { slot = "actions", key = ",", title = "Session Settings…",   subtitle = "Rename, move, share, archive", hint = "/settings", icon = "gear",     action = "barad_actions" },
-  { slot = "shell",   key = "s", title = "Open VM Shell Split", subtitle = "Attach shell (or Cmd+D)",      hint = "/shell",    icon = "terminal", action = "barad_shell" },
-}
-
-local DEFAULT_KEY_SUFFIXES = {
-  switch = "p",   -- mirrors Ctrl+P (/sessions) in barad TUI
-  new = "n",      -- mirrors /new
-  actions = ",",  -- mirrors /settings and Cmd+,
-}
+local DEFAULT_KEY = "alt+cmd+b"
 
 local DEFAULT_SPLIT_BINDINGS = {
   { key = "cmd+d", direction = "right" },
@@ -963,18 +945,10 @@ local function prompt_login_flow(cfg, ctx, ws)
   return pane
 end
 
-local function build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new)
-  local items = {}
-  if include_new then
-    items[#items + 1] = {
-      id = "__new__",
-      title = "New Barad session…",
-      subtitle = (#sessions == 0)
-        and "No sessions yet — create your first session"
-        or "Create a new session",
-      icon = "plus",
-    }
-  end
+local function build_session_pick_items(sessions, projects_by_id, open_by_barad_id, opts)
+  opts = type(opts) == "table" and opts or {}
+  local exclude_id = opts.exclude_id
+  local max_sessions = opts.max_items or MAX_PICK_ITEMS
 
   local project_count = 0
   if type(projects_by_id) == "table" then
@@ -983,41 +957,43 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
     end
   end
 
-  local limit = MAX_PICK_ITEMS - #items
+  local items = {}
   for i = 1, #sessions do
-    if i > limit then
+    if #items >= max_sessions then
       break
     end
     local s = sessions[i]
-    local pid = project_id_of(s)
-    local proj = projects_by_id[pid]
-    local pname = (proj and is_non_empty(proj.name)) and proj.name or "Default"
-    local status_text, icon = session_status(s)
-    local is_open = open_by_barad_id[s.session_id] ~= nil
-    local detail = is_open and ("● " .. status_text) or status_text
+    if not (exclude_id and s.session_id == exclude_id) then
+      local pid = project_id_of(s)
+      local proj = projects_by_id[pid]
+      local pname = (proj and is_non_empty(proj.name)) and proj.name or "Default"
+      local status_text, icon = session_status(s)
+      local is_open = open_by_barad_id[s.session_id] ~= nil
+      local detail = is_open and ("● " .. status_text) or status_text
 
-    local parts = {}
-    if project_count > 1 or pid ~= DEFAULT_PROJECT_ID then
-      parts[#parts + 1] = pname
-    end
-    parts[#parts + 1] = harness_of(s)
-    if is_non_empty(s.model) and s.model:lower() ~= "default" then
-      parts[#parts + 1] = s.model
-    end
+      local parts = {}
+      if project_count > 1 or pid ~= DEFAULT_PROJECT_ID then
+        parts[#parts + 1] = pname
+      end
+      parts[#parts + 1] = harness_of(s)
+      if is_non_empty(s.model) and s.model:lower() ~= "default" then
+        parts[#parts + 1] = s.model
+      end
 
-    items[#items + 1] = {
-      id = s.session_id,
-      title = session_display_name(s),
-      subtitle = table.concat(parts, " · "),
-      icon = icon,
-      detail = detail,
-    }
+      items[#items + 1] = {
+        id = s.session_id,
+        title = session_display_name(s),
+        subtitle = table.concat(parts, " · "),
+        icon = icon,
+        detail = detail,
+      }
+    end
   end
   return items
 end
 
-local function pick_session(sessions, projects_by_id, open_by_barad_id, title, include_new)
-  local items = build_session_pick_items(sessions, projects_by_id, open_by_barad_id, include_new)
+local function pick_session(sessions, projects_by_id, open_by_barad_id, title)
+  local items = build_session_pick_items(sessions, projects_by_id, open_by_barad_id)
   if #items == 0 then
     return nil, "empty", nil
   end
@@ -1170,6 +1146,120 @@ end
 -- Action implementations
 -- ---------------------------------------------------------------------------
 
+-- Forward declarations for consolidated palette dispatch
+local execute_session_action
+local run_actions_for_session
+
+local function build_palette_items(sessions, projects, projects_by_id, open_by_barad_id, active_session)
+  local items = {}
+
+  -- Surface required agent sign-in first when viewing a blocked session.
+  if active_session and auth_required(active_session) then
+    local agent = harness_of(active_session)
+    items[#items + 1] = {
+      id = "__cmd__:login_agent",
+      title = "Sign in to " .. agent .. "…",
+      subtitle = "Authenticate " .. agent .. " in " .. session_display_name(active_session),
+      icon = "person",
+      detail = "required",
+    }
+  end
+
+  -- Build New Session + contextual commands first so we reserve the exact
+  -- number of slots needed to stay within Rex's MAX_PICK_ITEMS cap.
+  local tail = {}
+  tail[#tail + 1] = {
+    id = "__new__",
+    title = "New Session…",
+    subtitle = (#sessions == 0)
+      and "No sessions yet — create your first session"
+      or "Create a new Barad session",
+    icon = "plus",
+    detail = "new",
+  }
+
+  -- Contextual commands (direct on current Barad tab, or session-picking outside one)
+  if active_session then
+    local active_name = session_display_name(active_session)
+    tail[#tail + 1] = {
+      id = "__cmd__:shell",
+      title = "Open VM Shell Split",
+      subtitle = active_name,
+      icon = "terminal",
+      detail = "Cmd+D",
+    }
+    tail[#tail + 1] = {
+      id = "__cmd__:rename",
+      title = "Rename Session…",
+      subtitle = active_name,
+      icon = "document",
+      detail = "command",
+    }
+    if #projects > 1 then
+      tail[#tail + 1] = {
+        id = "__cmd__:move_project",
+        title = "Move to Project…",
+        subtitle = active_name,
+        icon = "folder",
+        detail = "command",
+      }
+    end
+    if is_non_empty(active_session.current_turn_id) then
+      tail[#tail + 1] = {
+        id = "__cmd__:stop",
+        title = "Stop Turn",
+        subtitle = active_name,
+        icon = "gear",
+        detail = "running",
+      }
+    end
+    tail[#tail + 1] = {
+      id = "__cmd__:share",
+      title = "Share Link",
+      subtitle = active_name,
+      icon = "link",
+      detail = "command",
+    }
+    tail[#tail + 1] = {
+      id = "__cmd__:archive",
+      title = "Archive Session…",
+      subtitle = active_name,
+      icon = "package",
+      detail = "command",
+    }
+  elseif #sessions > 0 then
+    tail[#tail + 1] = {
+      id = "__cmd__:shell",
+      title = "Open VM Shell Split…",
+      subtitle = "Choose a session",
+      icon = "terminal",
+      detail = "command",
+    }
+    tail[#tail + 1] = {
+      id = "__cmd__:settings",
+      title = "Session Settings…",
+      subtitle = "Rename, move, share, or archive a session",
+      icon = "gear",
+      detail = "command",
+    }
+  end
+
+  local session_items = build_session_pick_items(sessions, projects_by_id, open_by_barad_id, {
+    exclude_id = active_session and active_session.session_id or nil,
+    max_items = MAX_PICK_ITEMS - #items - #tail,
+  })
+  for i = 1, #session_items do
+    items[#items + 1] = session_items[i]
+  end
+  for i = 1, #tail do
+    items[#items + 1] = tail[i]
+  end
+
+  return items
+end
+
+-- Consolidated Barad palette: switch/open sessions, create a new session, or
+-- run contextual commands from one picker.
 local function run_switch(cfg, ctx, args)
   local ws = scan_workspace(ctx)
   local sessions, skind, smsg = fetch_sessions(cfg, {
@@ -1182,7 +1272,7 @@ local function run_switch(cfg, ctx, args)
     error(smsg, 0)
   end
 
-  local _, projects_by_id, pkind, pmsg = fetch_projects(cfg)
+  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
   if pkind ~= nil then
     error(pmsg, 0)
   end
@@ -1195,18 +1285,50 @@ local function run_switch(cfg, ctx, args)
     return open_or_focus_session(cfg, ctx, ws, target, projects_by_id)
   end
 
-  local picked, why, detail = pick_session(
-    sessions,
-    projects_by_id,
-    ws.open_by_barad_id,
-    "Barad: Switch Session",
-    true
-  )
+  local active_id = detect_active_barad_id(ctx, ws, sessions)
+  local active_session = active_id and find_session(sessions, active_id) or nil
+  local items = build_palette_items(sessions, projects, projects_by_id, ws.open_by_barad_id, active_session)
+
+  local picked, why, detail = rex.ui.pick({
+    title = "Barad",
+    placeholder = "Switch session or run a command…",
+    items = items,
+  })
   if not picked then
     return handle_ui_miss(why, detail)
   end
   if picked == "__new__" then
     return new_session_wizard(cfg, ctx, { project = args.project }, ws)
+  end
+  local cmd_name = picked:match("^__cmd__:(.+)$")
+  if cmd_name then
+    if cmd_name == "shell" then
+      if active_session then
+        return open_shell_split_for(cfg, ctx, ws, active_session, {})
+      end
+      local sid, swhy, sdetail = pick_session(sessions, projects_by_id, ws.open_by_barad_id, "Barad: Open VM Shell Split")
+      if not sid then
+        return handle_ui_miss(swhy, sdetail)
+      end
+      local chosen = find_session(sessions, sid)
+      if not chosen then
+        error("Selected session no longer exists: " .. tostring(sid), 0)
+      end
+      return open_shell_split_for(cfg, ctx, ws, chosen, {})
+    elseif cmd_name == "settings" then
+      local sid, swhy, sdetail = pick_session(sessions, projects_by_id, ws.open_by_barad_id, "Barad: Choose Session")
+      if not sid then
+        return handle_ui_miss(swhy, sdetail)
+      end
+      local chosen = find_session(sessions, sid)
+      if not chosen then
+        error("Selected session no longer exists: " .. tostring(sid), 0)
+      end
+      return run_actions_for_session(cfg, ctx, ws, chosen, projects, projects_by_id)
+    elseif active_session then
+      return execute_session_action(cfg, ctx, ws, active_session, projects, projects_by_id, cmd_name)
+    end
+    error("Unknown Barad command: " .. tostring(cmd_name), 0)
   end
 
   local target = find_session(sessions, picked)
@@ -1237,7 +1359,7 @@ local function resolve_target_session(cfg, ctx, ws, sessions, projects_by_id, ex
     return nil, { empty = true, message = "No Barad sessions found" }
   end
 
-  local picked, why, detail = pick_session(sessions, projects_by_id, ws.open_by_barad_id, prompt_title, false)
+  local picked, why, detail = pick_session(sessions, projects_by_id, ws.open_by_barad_id, prompt_title)
   if not picked then
     return nil, handle_ui_miss(why, detail)
   end
@@ -1519,82 +1641,8 @@ local function run_shell(cfg, ctx, args)
   return open_shell_split_for(cfg, ctx, ws, target, args)
 end
 
-local function run_actions(cfg, ctx, args)
-  local ws = scan_workspace(ctx)
-  local sessions, skind, smsg = fetch_sessions(cfg, {})
-  if skind == "auth" then
-    return prompt_login_flow(cfg, ctx, ws)
-  elseif skind ~= nil then
-    error(smsg, 0)
-  end
-  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
-  if pkind ~= nil then
-    error(pmsg, 0)
-  end
-
-  local target, early = resolve_target_session(
-    cfg, ctx, ws, sessions, projects_by_id, args.session, "Barad: Choose Session"
-  )
-  if early then
-    return early
-  end
-
+execute_session_action = function(cfg, ctx, ws, target, projects, projects_by_id, choice)
   local name = session_display_name(target)
-  local menu = {}
-  if auth_required(target) then
-    local agent = harness_of(target)
-    menu[#menu + 1] = {
-      id = "login_agent",
-      title = "Sign in to " .. agent .. "…",
-      subtitle = "Authenticate " .. agent .. " in this workspace",
-      icon = "person",
-      detail = "required",
-    }
-  end
-  menu[#menu + 1] = {
-    id = "rename",
-    title = "Rename…",
-    subtitle = "Update session name and Rex tab",
-    icon = "document",
-  }
-  if #projects > 1 then
-    menu[#menu + 1] = {
-      id = "move_project",
-      title = "Move to Project…",
-      subtitle = "Move session and Rex tab to another project",
-      icon = "folder",
-    }
-  end
-  if is_non_empty(target.current_turn_id) then
-    menu[#menu + 1] = {
-      id = "stop",
-      title = "Stop Turn",
-      subtitle = "Stop the agent after its current step",
-      icon = "gear",
-    }
-  end
-  menu[#menu + 1] = {
-    id = "share",
-    title = "Share Link",
-    subtitle = "Publish read-only link and open in browser",
-    icon = "link",
-  }
-  menu[#menu + 1] = {
-    id = "archive",
-    title = "Archive…",
-    subtitle = "Erase workspace VM; keep transcript",
-    icon = "package",
-  }
-
-  local choice, why, detail = rex.ui.pick({
-    title = "Barad: " .. name,
-    placeholder = "Choose an action",
-    items = menu,
-  })
-  if not choice then
-    return handle_ui_miss(why, detail)
-  end
-
   if choice == "login_agent" then
     local pane = open_utility_pane(
       cfg,
@@ -1728,73 +1776,87 @@ local function run_actions(cfg, ctx, args)
   return nil
 end
 
--- ---------------------------------------------------------------------------
--- Leader mode & optional command-palette menu
--- ---------------------------------------------------------------------------
-
-local function resolve_leader_entries(cfg)
-  local kb = type(cfg.keybindings) == "table" and cfg.keybindings or {}
-  local entries = {}
-  for i = 1, #LEADER_ENTRIES do
-    local e = LEADER_ENTRIES[i]
-    local ov = kb[e.slot]
-    if ov ~= false then
-      local key = (type(ov) == "string" and ov ~= "") and ov or e.key
-      entries[#entries + 1] = {
-        slot = e.slot,
-        key = key,
-        title = e.title,
-        subtitle = e.subtitle,
-        hint = e.hint,
-        icon = e.icon,
-        action = e.action,
-      }
-    end
-  end
-  return entries
-end
-
-local function dispatch_leader_target(cfg, ctx, target)
-  if target == "switch" then
-    return run_switch(cfg, ctx, {})
-  elseif target == "new" then
-    local ws = scan_workspace(ctx)
-    return new_session_wizard(cfg, ctx, {}, ws)
-  elseif target == "actions" then
-    return run_actions(cfg, ctx, {})
-  elseif target == "shell" then
-    return run_shell(cfg, ctx, {})
-  elseif target == "login" then
-    local ws = scan_workspace(ctx)
-    local pane = open_utility_pane(cfg, ctx, ws, "Barad Sign In", { cfg.bin, "login" }, false)
-    pane.action = "login"
-    return pane
-  end
-  error("Unknown Barad leader target: " .. tostring(target), 0)
-end
-
-local function run_leader_palette(cfg, ctx)
-  local entries = resolve_leader_entries(cfg)
-  local items = {}
-  for i = 1, #entries do
-    local e = entries[i]
-    items[#items + 1] = {
-      id = e.slot,
-      title = e.key .. " · " .. e.title,
-      subtitle = e.subtitle,
-      icon = e.icon,
-      detail = e.hint,
+run_actions_for_session = function(cfg, ctx, ws, target, projects, projects_by_id)
+  local name = session_display_name(target)
+  local menu = {}
+  if auth_required(target) then
+    local agent = harness_of(target)
+    menu[#menu + 1] = {
+      id = "login_agent",
+      title = "Sign in to " .. agent .. "…",
+      subtitle = "Authenticate " .. agent .. " in this workspace",
+      icon = "person",
+      detail = "required",
     }
   end
-  local picked, why, detail = rex.ui.pick({
-    title = "Barad (" .. cfg.leader .. ")",
-    placeholder = "Choose a Barad command…",
-    items = items,
+  menu[#menu + 1] = {
+    id = "rename",
+    title = "Rename…",
+    subtitle = "Update session name and Rex tab",
+    icon = "document",
+  }
+  if #projects > 1 then
+    menu[#menu + 1] = {
+      id = "move_project",
+      title = "Move to Project…",
+      subtitle = "Move session and Rex tab to another project",
+      icon = "folder",
+    }
+  end
+  if is_non_empty(target.current_turn_id) then
+    menu[#menu + 1] = {
+      id = "stop",
+      title = "Stop Turn",
+      subtitle = "Stop the agent after its current step",
+      icon = "gear",
+    }
+  end
+  menu[#menu + 1] = {
+    id = "share",
+    title = "Share Link",
+    subtitle = "Publish read-only link and open in browser",
+    icon = "link",
+  }
+  menu[#menu + 1] = {
+    id = "archive",
+    title = "Archive…",
+    subtitle = "Erase workspace VM; keep transcript",
+    icon = "package",
+  }
+
+  local choice, why, detail = rex.ui.pick({
+    title = "Barad: " .. name,
+    placeholder = "Choose an action",
+    items = menu,
   })
-  if not picked then
+  if not choice then
     return handle_ui_miss(why, detail)
   end
-  return dispatch_leader_target(cfg, ctx, picked)
+
+  return execute_session_action(cfg, ctx, ws, target, projects, projects_by_id, choice)
+end
+
+local function run_actions(cfg, ctx, args)
+  local ws = scan_workspace(ctx)
+  local sessions, skind, smsg = fetch_sessions(cfg, {})
+  if skind == "auth" then
+    return prompt_login_flow(cfg, ctx, ws)
+  elseif skind ~= nil then
+    error(smsg, 0)
+  end
+  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
+  if pkind ~= nil then
+    error(pmsg, 0)
+  end
+
+  local target, early = resolve_target_session(
+    cfg, ctx, ws, sessions, projects_by_id, args.session, "Barad: Choose Session"
+  )
+  if early then
+    return early
+  end
+
+  return run_actions_for_session(cfg, ctx, ws, target, projects, projects_by_id)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1851,23 +1913,16 @@ local function build_config(opts)
   if mode ~= "project" and mode ~= "single" and mode ~= "current" then
     mode = "project"
   end
-  local leader_style = opts.leader_style or "mode"
-  if leader_style == "overlay" then
-    -- Alias kept for backwards compatibility; Rex renders its native mode HUD.
-    leader_style = "mode"
-  end
-  if leader_style ~= "mode" and leader_style ~= "palette" and leader_style ~= "sequence" then
-    leader_style = "mode"
-  end
   local bin = is_non_empty(opts.bin) and expand_home(trim(opts.bin)) or detect_barad_bin()
+  local key = is_non_empty(opts.key) and trim(opts.key)
+    or (is_non_empty(opts.leader) and trim(opts.leader) or DEFAULT_KEY)
   local cfg = {
     bin = bin,
     timeout = (type(opts.timeout) == "number" and opts.timeout > 0) and opts.timeout or 15,
     section_mode = mode,
     section_label = is_non_empty(opts.section_label) and opts.section_label or "Barad",
     section_prefix = (type(opts.section_prefix) == "string") and opts.section_prefix or "Barad · ",
-    leader = is_non_empty(opts.leader) and trim(opts.leader) or DEFAULT_LEADER,
-    leader_style = leader_style,
+    key = key,
     split_opens_shell = (opts.split_opens_shell == nil) and true or (opts.split_opens_shell == true),
     split_keybindings = opts.split_keybindings,
     shell_split = {
@@ -1892,10 +1947,10 @@ function M.setup(opts, _ctx)
 
   rex.action({
     name = "barad_switch",
-    title = "Barad: Switch Session…",
-    description = "Pick a Barad cloud session and open or focus its Rex tab.",
+    title = "Barad: Sessions & Commands…",
+    description = "Switch Barad sessions, create a new session, or run session commands from one palette.",
     category = "Barad",
-    keywords = "barad cloud session switch agent claude codex",
+    keywords = "barad cloud session switch new commands agent claude codex",
     args = {
       session = "string?",
       project = "string?",
@@ -1985,19 +2040,6 @@ function M.setup(opts, _ctx)
     end,
   })
 
-  if cfg.leader_style == "palette" then
-    rex.action({
-      name = "barad_menu",
-      title = "Barad: Command Menu…",
-      description = "Open the Barad command palette menu.",
-      category = "Barad",
-      keywords = "barad menu leader palette shortcuts",
-      run = function(ctx, _args)
-        return run_leader_palette(cfg, ctx)
-      end,
-    })
-  end
-
   -- Register Program Resume trust rule so `barad --single <session_id>` tabs
   -- survive rex-server restarts (without matching `barad shell <id>`).
   -- Uses the bare command basename (`barad`, matching Rex's built-in rules and
@@ -2018,49 +2060,9 @@ function M.setup(opts, _ctx)
     end
   end
 
-  -- Register leader keybindings aligned with barad CLI unless disabled.
-  -- In default "mode" style, Rex's native key-mode HUD automatically renders
-  -- all shortcuts when `cfg.leader` is pressed, and Esc exits automatically.
-  if cfg.keybindings ~= false then
-    if cfg.leader_style == "mode" then
-      if rex.mode then
-        rex.mode(LEADER_MODE, { exclusive = true })
-      end
-      rex.bind(cfg.leader, "client.mode.enter", { name = LEADER_MODE, once = true })
-      local entries = resolve_leader_entries(cfg)
-      for i = 1, #entries do
-        local e = entries[i]
-        -- Single-key suffixes live inside the modal key table; full chords
-        -- (containing `+` or `>`) are bound directly.
-        if e.key:find("[+>]") then
-          rex.bind(e.key, e.action)
-        else
-          rex.bind(LEADER_MODE .. "/" .. e.key, e.action)
-        end
-      end
-    elseif cfg.leader_style == "palette" then
-      rex.bind(cfg.leader, "barad_menu")
-    else
-      -- "sequence": silent leader>key sequences
-      local kb = type(cfg.keybindings) == "table" and cfg.keybindings or {}
-      local ordered = {
-        { "switch", "barad_switch" },
-        { "new", "barad_new" },
-        { "actions", "barad_actions" },
-        { "login", "barad_login" },
-        { "shell", "barad_shell" },
-      }
-      for i = 1, #ordered do
-        local slot, action_name = ordered[i][1], ordered[i][2]
-        local key = kb[slot]
-        if key == nil and DEFAULT_KEY_SUFFIXES[slot] then
-          key = cfg.leader .. ">" .. DEFAULT_KEY_SUFFIXES[slot]
-        end
-        if type(key) == "string" and key ~= "" then
-          rex.bind(key, action_name)
-        end
-      end
-    end
+  -- Bind the consolidated Barad palette directly (default `alt+cmd+b`).
+  if cfg.keybindings ~= false and is_non_empty(cfg.key) then
+    rex.bind(cfg.key, "barad_switch")
   end
 
   -- Make Rex's standard pane-split shortcuts automatically open `barad shell`

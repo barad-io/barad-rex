@@ -1014,7 +1014,7 @@ end)
 -- 2. Setup, Amber compatibility, keybindings, and resume.trust
 -- ---------------------------------------------------------------------------
 
-test("setup registers 6 focused actions, clean 4-item barad mode, split hooks, and compatible resume.trust.barad", function()
+test("setup registers 6 focused actions, direct alt+cmd+b consolidated palette binding, split hooks, and compatible resume.trust.barad", function()
   local env = new_rex_env()
   load_plugin_fresh(env, { bin = "barad" }, { name = "barad-io/barad-rex", dir = "/tmp/p", module_dir = "/tmp/p" })
 
@@ -1026,30 +1026,20 @@ test("setup registers 6 focused actions, clean 4-item barad mode, split hooks, a
     assert_eq(env.actions[name].category, "Barad")
   end
   assert_eq(env.actions["barad_sync"], nil)
-  assert_eq(env.actions["barad_menu"], nil, "barad_menu only registered in palette leader_style")
-  assert_true(env.modes.barad ~= nil and env.modes.barad.exclusive == true, "barad mode must be exclusive")
-  -- 1 leader (client.mode.enter) + 4 direct mode bindings + 7 smart split = 12 total
-  assert_eq(#env.bindings, 12)
+  assert_eq(env.actions["barad_menu"], nil)
+  assert_eq(env.modes.barad, nil, "no separate key mode needed for consolidated palette")
+  -- 1 direct consolidated palette binding + 7 smart split bindings = 8 total
+  assert_eq(#env.bindings, 8)
   assert_eq(env.bindings[1].key, "alt+cmd+b")
-  assert_eq(env.bindings[1].target, "client.mode.enter")
-  assert_eq(env.bindings[1].args.name, "barad")
-  assert_eq(env.bindings[1].args.once, true)
-  assert_eq(env.bindings[2].key, "barad/p")
-  assert_eq(env.bindings[2].target, "barad_switch")
-  assert_eq(env.bindings[3].key, "barad/n")
-  assert_eq(env.bindings[3].target, "barad_new")
-  assert_eq(env.bindings[4].key, "barad/,")
-  assert_eq(env.bindings[4].target, "barad_actions")
-  assert_eq(env.bindings[5].key, "barad/s")
-  assert_eq(env.bindings[5].target, "barad_shell")
-  assert_eq(env.bindings[6].key, "cmd+d")
-  assert_eq(env.bindings[6].target, "barad_split")
-  assert_eq(env.bindings[6].args.direction, "right")
-  assert_eq(env.bindings[12].key, "cmd+enter")
-  assert_eq(env.bindings[12].target, "barad_split")
-  assert_eq(env.bindings[12].args.direction, "auto")
+  assert_eq(env.bindings[1].target, "barad_switch")
+  assert_eq(env.bindings[2].key, "cmd+d")
+  assert_eq(env.bindings[2].target, "barad_split")
+  assert_eq(env.bindings[2].args.direction, "right")
+  assert_eq(env.bindings[8].key, "cmd+enter")
+  assert_eq(env.bindings[8].target, "barad_split")
+  assert_eq(env.bindings[8].args.direction, "auto")
 
-  -- Resume rule uses { bin, "--single", rex.match.id{ prefix = "session-" } }
+  -- Resume rule uses { "barad", "--single", rex.match.id{ prefix = "session-" } }
   local rule = env.settings["resume.trust.barad"]
   assert_true(rule ~= nil and rule.detect == true)
   assert_eq(rule.command[1], "barad")
@@ -1058,7 +1048,7 @@ test("setup registers 6 focused actions, clean 4-item barad mode, split hooks, a
   assert_eq(rule.command[3].opts.prefix, "session-")
 end)
 
-test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias, keybindings=false, split_opens_shell=false, and relative bin", function()
+test("setup honors ~/ bin expansion, custom key/leader alias, keybindings=false, split_opens_shell=false, and relative bin", function()
   local env = new_rex_env()
   load_plugin_fresh(env, { keybindings = false, split_opens_shell = false, bin = "./barad" })
   assert_eq(#env.bindings, 0)
@@ -1067,27 +1057,25 @@ test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias
   local env2 = new_rex_env()
   load_plugin_fresh(env2, {
     bin = "/opt/homebrew/bin/barad",
-    leader = "alt+b",
-    leader_style = "sequence",
+    key = "cmd+k",
     split_opens_shell = false,
-    keybindings = { switch = "alt+cmd+p", actions = false },
   })
-  assert_eq(#env2.bindings, 2) -- switch (override), new (actions disabled)
-  assert_eq(env2.bindings[1].key, "alt+cmd+p")
-  assert_eq(env2.bindings[2].key, "alt+b>n")
+  assert_eq(#env2.bindings, 1)
+  assert_eq(env2.bindings[1].key, "cmd+k")
+  assert_eq(env2.bindings[1].target, "barad_switch")
   assert_eq(env2.settings["resume.trust.barad"].command[1], "barad")
   assert_eq(env2.settings["resume.trust.barad"].command[2], "--single")
 
+  -- `leader` remains a clean alias for `key`
   local env3 = new_rex_env()
-  load_plugin_fresh(env3, { bin = "barad", leader = "alt+b", leader_style = "palette", split_opens_shell = false })
+  load_plugin_fresh(env3, { bin = "barad", leader = "alt+b", split_opens_shell = false })
   assert_eq(#env3.bindings, 1)
   assert_eq(env3.bindings[1].key, "alt+b")
-  assert_eq(env3.bindings[1].target, "barad_menu")
+  assert_eq(env3.bindings[1].target, "barad_switch")
 
   -- `bin = "~/.local/bin/barad"` expands ~ using HOME so rex.exec and resume.trust both work
   local env4 = new_rex_env()
-  local _, cfg4 = load_plugin_fresh(env4, { bin = "~/.local/bin/barad", leader_style = "overlay", split_opens_shell = false })
-  assert_eq(cfg4.leader_style, "mode")
+  local _, cfg4 = load_plugin_fresh(env4, { bin = "~/.local/bin/barad", split_opens_shell = false })
   if os.getenv("HOME") then
     assert_eq(cfg4.bin, os.getenv("HOME"):gsub("/+$", "") .. "/.local/bin/barad")
     assert_eq(env4.settings["resume.trust.barad"].command[1], "barad")
@@ -1095,11 +1083,11 @@ test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias
   end
 end)
 
-test("barad_menu palette action opens native rex.ui.pick menu and chains into switch", function()
+test("consolidated barad_switch palette includes sessions, New Session, and direct contextual commands inside a Barad tab", function()
   local env = new_rex_env({
     ui_responses = {
-      { "switch" },      -- leader palette pick
-      { "ses_search" },  -- chained session switch pick
+      { "__cmd__:rename" },     -- pick Rename directly from consolidated palette!
+      { "Checkout fixed fast" }, -- input new name
     },
     exec_handler = make_cli_mock({
       {
@@ -1110,14 +1098,84 @@ test("barad_menu palette action opens native rex.ui.pick menu and chains into sw
         match = function(a) return a[2] == "projects" and a[3] == "list" end,
         reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
       },
+      {
+        match = function(a) return a[2] == "sessions" and a[3] == "edit" and a[5] == "--name" end,
+        reply = function(a)
+          return {
+            ok = true, code = 0, stderr = "",
+            stdout = json.encode({ session_id = a[4], name = a[6], project_id = "proj_pay" }),
+          }
+        end,
+      },
     }),
   })
-  load_plugin_fresh(env, { leader_style = "palette" })
-  local res, err = env.run_action("barad_menu", { client_id = "c1" }, {})
+  local pay = env.seed_session("Barad · Payments", {
+    {
+      label = "Fix flaky checkout",
+      blocks = { { label = "barad · claude · session-0123456789abcdef0123456789abcdef" } },
+    },
+  })
+  load_plugin_fresh(env)
+  local res, err = env.run_action("barad_switch", {
+    session_id = pay.session_id,
+    block_id = pay.windows[1].layers[1].blocks[1].block_id,
+    client_id = "client:mac1",
+  }, {})
   assert_eq(err, nil)
-  assert_eq(res.action, "opened")
-  assert_eq(res.barad_session_id, "ses_search")
-  assert_eq(#env.ui_log, 2)
+  assert_eq(res.action, "renamed")
+  assert_eq(pay.windows[1].label, "Checkout fixed fast")
+
+  -- Inspect consolidated palette order: other sessions first, then __new__, then direct commands
+  local items = env.ui_log[1].spec.items
+  local ids = {}
+  for i = 1, #items do
+    ids[items[i].id] = i
+  end
+  assert_eq(ids["session-0123456789abcdef0123456789abcdef"], nil, "current session excluded from switch list")
+  assert_eq(items[1].id, "ses_sdk", "other sessions appear at top for instant switching")
+  assert_eq(items[2].id, "ses_search")
+  assert_eq(items[3].id, "__new__", "New Session follows sessions")
+  assert_true(ids["__cmd__:shell"] and ids["__cmd__:rename"] and ids["__cmd__:move_project"] and ids["__cmd__:stop"] and ids["__cmd__:share"] and ids["__cmd__:archive"])
+  assert_eq(ids["__cmd__:login_agent"], nil, "authenticated session must not show login_agent")
+end)
+
+test("consolidated barad_switch outside a Barad tab lists all sessions, New Session, VM Shell, and Session Settings", function()
+  local env = new_rex_env({
+    ui_responses = {
+      { "__cmd__:settings" }, -- pick Session Settings from consolidated palette
+      { "ses_search" },       -- choose session
+      { "share" },            -- share link
+    },
+    exec_handler = make_cli_mock({
+      {
+        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
+        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_SESSIONS), stderr = "" } end,
+      },
+      {
+        match = function(a) return a[2] == "projects" and a[3] == "list" end,
+        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
+      },
+      {
+        match = function(a) return a[2] == "sessions" and a[3] == "share" end,
+        reply = function() return { ok = true, code = 0, stdout = "https://barad.io/share/xyz\n", stderr = "" } end,
+      },
+    }),
+  })
+  local loc = env.seed_session("local", { { label = "zsh", blocks = { { label = "zsh" } } } })
+  load_plugin_fresh(env)
+  local res, err = env.run_action("barad_switch", {
+    session_id = loc.session_id,
+    block_id = loc.windows[1].layers[1].blocks[1].block_id,
+    client_id = "client:mac1",
+  }, {})
+  assert_eq(err, nil)
+  assert_eq(res.action, "shared")
+  assert_eq(res.url, "https://barad.io/share/xyz")
+  local items = env.ui_log[1].spec.items
+  assert_eq(items[1].id, "session-0123456789abcdef0123456789abcdef")
+  assert_eq(items[4].id, "__new__")
+  assert_eq(items[5].id, "__cmd__:shell")
+  assert_eq(items[6].id, "__cmd__:settings")
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1198,11 +1256,12 @@ test("barad_switch focuses existing open tab (no duplicate), refreshes label, an
       blocks = { { label = "barad · claude · session-0123456789abcdef0123456789abcdef" } },
     },
   })
+  local loc_sess = env.seed_session("local", { { label = "zsh", blocks = { { label = "zsh" } } } })
   local orig_wid = pay_sess.windows[1].window_id
   load_plugin_fresh(env)
 
   local res, err = env.run_action("barad_switch", {
-    session_id = pay_sess.session_id,
+    session_id = loc_sess.session_id,
     client_id = "client:mac1",
   }, {})
   assert_eq(err, nil)
@@ -1216,9 +1275,9 @@ test("barad_switch focuses existing open tab (no duplicate), refreshes label, an
   assert_eq(web_sess.windows[1].window_id, orig_wid)
   assert_eq(web_sess.windows[1].label, "Checkout v2 (renamed)")
 
-  -- Picker should have marked it as open ("● awake")
+  -- Picker should list it at top and mark it as open ("● awake")
   local pick_items = env.ui_log[1].spec.items
-  assert_eq(pick_items[2].detail, "● awake")
+  assert_eq(pick_items[1].detail, "● awake")
 end)
 
 test("barad_switch handles unauthenticated onboarding with floating barad login pane", function()
