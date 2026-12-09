@@ -970,10 +970,17 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
       id = "__new__",
       title = "New Barad session…",
       subtitle = (#sessions == 0)
-        and "No sessions yet — create your first cloud workspace"
-        or "Create a new cloud workspace in Rex",
+        and "No sessions yet — create your first session"
+        or "Create a new session",
       icon = "plus",
     }
+  end
+
+  local project_count = 0
+  if type(projects_by_id) == "table" then
+    for _ in pairs(projects_by_id) do
+      project_count = project_count + 1
+    end
   end
 
   local limit = MAX_PICK_ITEMS - #items
@@ -989,7 +996,11 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
     local is_open = open_by_barad_id[s.session_id] ~= nil
     local detail = is_open and ("● " .. status_text) or status_text
 
-    local parts = { pname, harness_of(s) }
+    local parts = {}
+    if project_count > 1 or pid ~= DEFAULT_PROJECT_ID then
+      parts[#parts + 1] = pname
+    end
+    parts[#parts + 1] = harness_of(s)
     if is_non_empty(s.model) and s.model:lower() ~= "default" then
       parts[#parts + 1] = s.model
     end
@@ -1109,7 +1120,7 @@ local function new_session_wizard(cfg, ctx, args, ws)
     end
   end
 
-  -- 3. Repositories (optional multi-select; gracefully skipped if GitHub isn't connected)
+  -- 3. Create via CLI (projects apply their default repos; Barad auto-names on first prompt).
   local chosen_repos = nil
   local use_no_repos = args.no_repos == true
   if type(args.repos) == "table" then
@@ -1117,68 +1128,9 @@ local function new_session_wizard(cfg, ctx, args, ws)
     if #chosen_repos == 0 then
       use_no_repos = true
     end
-  elseif not use_no_repos and not is_non_empty(args.task) and has_interactive_client(ctx) then
-    local repos, rkind = exec_barad_json(cfg, { "git", "repos" }, true)
-    if rkind == nil and type(repos) == "table" and #repos > 0 then
-      local default_repo_set = {}
-      local proj_repos = (chosen_project and type(chosen_project.repositories) == "table")
-        and chosen_project.repositories
-        or {}
-      for i = 1, #proj_repos do
-        if is_non_empty(proj_repos[i].repository) then
-          default_repo_set[proj_repos[i].repository:lower()] = true
-        end
-      end
-
-      local repo_items = {}
-      local cap = math.min(#repos, MAX_PICK_ITEMS)
-      for i = 1, cap do
-        local r = repos[i]
-        if type(r) == "table" and is_non_empty(r.full_name) then
-          repo_items[#repo_items + 1] = {
-            id = r.full_name,
-            title = r.full_name,
-            subtitle = is_non_empty(r.default_branch) and ("branch: " .. r.default_branch) or nil,
-            icon = "branch",
-            selected = default_repo_set[r.full_name:lower()] == true,
-          }
-        end
-      end
-
-      if #repo_items > 0 then
-        local picked, why, detail = rex.ui.pick({
-          title = "Barad: Repositories (optional)",
-          placeholder = "Toggle repos to clone, or confirm with none",
-          confirm = "Continue",
-          multiple = true,
-          items = repo_items,
-        })
-        if picked == nil then
-          return handle_ui_miss(why, detail)
-        end
-        chosen_repos = picked
-        if #chosen_repos == 0 and #proj_repos > 0 then
-          use_no_repos = true
-        end
-      end
-    end
   end
+  local chosen_name = is_non_empty(args.name) and trim(args.name) or nil
 
-  -- 4. Name (optional)
-  local chosen_name = args.name
-  if chosen_name == nil and has_interactive_client(ctx) then
-    local entered, why, detail = rex.ui.input({
-      title = "Barad: Session name (optional)",
-      placeholder = "Leave blank to auto-name",
-      confirm = "Create session",
-    })
-    if entered == nil then
-      return handle_ui_miss(why, detail)
-    end
-    chosen_name = trim(entered)
-  end
-
-  -- 5. Create via CLI
   local cli_args = { "sessions", "new" }
   if chosen_project and is_non_empty(chosen_project.project_id) and chosen_project.project_id ~= DEFAULT_PROJECT_ID then
     cli_args[#cli_args + 1] = "--project"
@@ -1590,66 +1542,46 @@ local function run_actions(cfg, ctx, args)
   local name = session_display_name(target)
   local menu = {}
   if auth_required(target) then
+    local agent = harness_of(target)
     menu[#menu + 1] = {
       id = "login_agent",
-      title = "Sign in to " .. harness_of(target) .. "…",
-      subtitle = "Runs `barad login-agent " .. target.session_id .. "`",
+      title = "Sign in to " .. agent .. "…",
+      subtitle = "Authenticate " .. agent .. " in this workspace",
       icon = "person",
       detail = "required",
     }
   end
   menu[#menu + 1] = {
-    id = "shell",
-    title = "Open VM Shell Split",
-    subtitle = "Attach an interactive shell inside this session's VM",
-    icon = "terminal",
-  }
-  menu[#menu + 1] = {
     id = "rename",
-    title = "Rename Session…",
-    subtitle = "Updates Barad name and Rex tab label",
+    title = "Rename…",
+    subtitle = "Update session name and Rex tab",
     icon = "document",
   }
   if #projects > 1 then
     menu[#menu + 1] = {
       id = "move_project",
       title = "Move to Project…",
-      subtitle = "Updates Barad project and moves open Rex tab",
+      subtitle = "Move session and Rex tab to another project",
       icon = "folder",
     }
   end
   if is_non_empty(target.current_turn_id) then
     menu[#menu + 1] = {
       id = "stop",
-      title = "Stop Current Turn",
+      title = "Stop Turn",
       subtitle = "Stop the agent after its current step",
       icon = "gear",
-    }
-  elseif target.machine_status ~= "hydrated" then
-    menu[#menu + 1] = {
-      id = "wake",
-      title = "Wake Workspace",
-      subtitle = "Pre-warm this session's VM",
-      icon = "server",
-    }
-  end
-  if not auth_required(target) then
-    menu[#menu + 1] = {
-      id = "login_agent",
-      title = "Sign in to Agent CLI…",
-      subtitle = "Runs `barad login-agent " .. target.session_id .. "`",
-      icon = "person",
     }
   end
   menu[#menu + 1] = {
     id = "share",
-    title = "Open Share Link",
-    subtitle = "Publish a read-only link and open in browser",
+    title = "Share Link",
+    subtitle = "Publish read-only link and open in browser",
     icon = "link",
   }
   menu[#menu + 1] = {
     id = "archive",
-    title = "Archive Session…",
+    title = "Archive…",
     subtitle = "Erase workspace VM; keep transcript",
     icon = "package",
   }
@@ -1663,9 +1595,7 @@ local function run_actions(cfg, ctx, args)
     return handle_ui_miss(why, detail)
   end
 
-  if choice == "shell" then
-    return open_shell_split_for(cfg, ctx, ws, target, {})
-  elseif choice == "login_agent" then
+  if choice == "login_agent" then
     local pane = open_utility_pane(
       cfg,
       ctx,
@@ -1748,12 +1678,6 @@ local function run_actions(cfg, ctx, args)
       open_or_focus_session(cfg, ctx, ws, s_new, projects_by_id)
     end
     return { action = "moved", barad_session_id = target.session_id, project_id = next_pid }
-  elseif choice == "wake" then
-    local _, wkind, wmsg = exec_barad(cfg, { "sessions", "wake", target.session_id })
-    if wkind ~= nil then
-      error("Wake failed: " .. tostring(wmsg), 0)
-    end
-    return { action = "waking", barad_session_id = target.session_id }
   elseif choice == "stop" then
     local _, stkind, stmsg = exec_barad(cfg, { "sessions", "stop", target.session_id })
     if stkind ~= nil then
@@ -2036,9 +1960,9 @@ function M.setup(opts, _ctx)
   rex.action({
     name = "barad_actions",
     title = "Barad: Session Settings…",
-    description = "Rename, move across projects, wake, stop, share, sign in, or archive a Barad session.",
+    description = "Rename, move across projects, stop, share, or archive a Barad session.",
     category = "Barad",
-    keywords = "barad settings rename move project wake stop share archive login",
+    keywords = "barad settings rename move project stop share archive",
     args = {
       session = "string?",
     },
@@ -2061,16 +1985,18 @@ function M.setup(opts, _ctx)
     end,
   })
 
-  rex.action({
-    name = "barad_menu",
-    title = "Barad: Command Menu…",
-    description = "Open the Barad command palette menu.",
-    category = "Barad",
-    keywords = "barad menu leader palette shortcuts",
-    run = function(ctx, _args)
-      return run_leader_palette(cfg, ctx)
-    end,
-  })
+  if cfg.leader_style == "palette" then
+    rex.action({
+      name = "barad_menu",
+      title = "Barad: Command Menu…",
+      description = "Open the Barad command palette menu.",
+      category = "Barad",
+      keywords = "barad menu leader palette shortcuts",
+      run = function(ctx, _args)
+        return run_leader_palette(cfg, ctx)
+      end,
+    })
+  end
 
   -- Register Program Resume trust rule so `barad --single <session_id>` tabs
   -- survive rex-server restarts (without matching `barad shell <id>`).

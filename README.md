@@ -48,7 +48,7 @@ Press `alt+cmd+b` to enter the exclusive one-shot `barad` key mode — Rex displ
 |---|---|---|
 | `p` | Switch / open a Barad session tab… | `Ctrl+P` (`/sessions`) |
 | `n` | New Barad session… | `/new` |
-| `,` | Session settings… (rename, move project, wake, stop, share, sign in to agent, archive) | `/settings` |
+| `,` | Session settings… (rename, move project, stop turn, share, archive) | `/settings` |
 | `s` | Open VM shell split (from any tab) | `/shell` |
 
 - Only sessions you open appear in your sidebar; close any tab (`Cmd+W`) to remove it until you reopen it.

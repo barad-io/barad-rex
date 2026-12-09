@@ -1014,18 +1014,19 @@ end)
 -- 2. Setup, Amber compatibility, keybindings, and resume.trust
 -- ---------------------------------------------------------------------------
 
-test("setup registers all 7 actions, clean 4-item barad mode, split hooks, and compatible resume.trust.barad", function()
+test("setup registers 6 focused actions, clean 4-item barad mode, split hooks, and compatible resume.trust.barad", function()
   local env = new_rex_env()
   load_plugin_fresh(env, { bin = "barad" }, { name = "barad-io/barad-rex", dir = "/tmp/p", module_dir = "/tmp/p" })
 
   for _, name in ipairs({
     "barad_switch", "barad_new", "barad_split", "barad_shell", "barad_actions",
-    "barad_login", "barad_menu",
+    "barad_login",
   }) do
     assert_true(env.actions[name] ~= nil, "missing action " .. name)
     assert_eq(env.actions[name].category, "Barad")
   end
   assert_eq(env.actions["barad_sync"], nil)
+  assert_eq(env.actions["barad_menu"], nil, "barad_menu only registered in palette leader_style")
   assert_true(env.modes.barad ~= nil and env.modes.barad.exclusive == true, "barad mode must be exclusive")
   -- 1 leader (client.mode.enter) + 4 direct mode bindings + 7 smart split = 12 total
   assert_eq(#env.bindings, 12)
@@ -1333,10 +1334,10 @@ end)
 -- 4. barad_new: interactive multi-step wizard, cancellation, headless CLI
 -- ---------------------------------------------------------------------------
 
-test("barad_new full interactive wizard (project -> agent -> multi-select repos -> name)", function()
+test("barad_new streamlined wizard (project -> agent -> immediate open, no repo/name friction)", function()
   local created_payload = {
     session_id = "session-new001",
-    name = "Stripe webhook retry",
+    name = "Untitled",
     agent = "claude",
     model = "claude-opus-5",
     machine_status = "hydrating",
@@ -1347,17 +1348,11 @@ test("barad_new full interactive wizard (project -> agent -> multi-select repos 
     ui_responses = {
       { "proj_pay" }, -- project pick
       { "__project_default__" }, -- agent pick
-      { { "acme/payments", "acme/checkout-ui" } }, -- multi-select repos
-      { "Stripe webhook retry" }, -- name input
     },
     exec_handler = make_cli_mock({
       {
         match = function(a) return a[2] == "projects" and a[3] == "list" end,
         reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "git" and a[3] == "repos" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_REPOS), stderr = "" } end,
       },
       {
         match = function(a) return a[2] == "sessions" and a[3] == "new" end,
@@ -1374,34 +1369,23 @@ test("barad_new full interactive wizard (project -> agent -> multi-select repos 
   assert_eq(err, nil)
   assert_eq(res.action, "opened")
   assert_eq(res.barad_session_id, "session-new001")
+  assert_eq(#env.ui_log, 2, "interactive wizard should only prompt project + agent")
   assert_eq(env.sessions[res.rex_session_id].label, "Barad · Payments")
-  assert_eq(env.sessions[res.rex_session_id].windows[1].label, "Stripe webhook retry")
+  assert_eq(env.sessions[res.rex_session_id].windows[1].label, "Untitled")
 
-  -- Verify project default repo was pre-selected in the multi-select picker
-  local repo_pick = env.ui_log[3].spec
-  assert_eq(repo_pick.multiple, true)
-  assert_eq(repo_pick.items[1].selected, true)
-  assert_eq(repo_pick.items[2].selected, false)
-
-  -- Verify exact CLI arguments
   local joined = table.concat(captured_new_argv, " ")
   assert_true(joined:find("--project proj_pay", 1, true) ~= nil)
   assert_true(joined:find("--agent", 1, true) == nil, "project default should not override --agent")
-  assert_true(joined:find("--name Stripe webhook retry", 1, true) ~= nil)
-  assert_true(joined:find("--repo acme/payments", 1, true) ~= nil)
-  assert_true(joined:find("--repo acme/checkout-ui", 1, true) ~= nil)
   assert_true(joined:find("--json", 1, true) ~= nil)
 end)
 
-test("barad_switch selecting __new__ runs wizard directly (not via pcall) and honors --no-repos", function()
+test("barad_switch selecting __new__ runs wizard directly and explicit CLI args honor --no-repos/--name", function()
   local captured_new_argv = nil
   local env = new_rex_env({
     ui_responses = {
       { "__new__" }, -- switch picker -> New Barad session...
       { "proj_pay" }, -- project pick
       { "codex" }, -- agent pick
-      { {} }, -- user explicitly deselected project's default repo!
-      { "" }, -- blank name -> auto-named by Barad
     },
     exec_handler = make_cli_mock({
       {
@@ -1411,10 +1395,6 @@ test("barad_switch selecting __new__ runs wizard directly (not via pcall) and ho
       {
         match = function(a) return a[2] == "projects" and a[3] == "list" end,
         reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "git" and a[3] == "repos" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_REPOS), stderr = "" } end,
       },
       {
         match = function(a) return a[2] == "sessions" and a[3] == "new" end,
@@ -1433,17 +1413,28 @@ test("barad_switch selecting __new__ runs wizard directly (not via pcall) and ho
   assert_eq(err, nil)
   assert_eq(res.barad_session_id, "session-blank")
   local joined = table.concat(captured_new_argv, " ")
-  assert_true(joined:find("--no-repos", 1, true) ~= nil, "empty selection on project with default repos must pass --no-repos")
   assert_true(joined:find("--agent codex", 1, true) ~= nil)
   assert_true(joined:find("--name", 1, true) == nil)
+
+  -- Programmatic invocation via rex do still honors --no-repos and --name
+  local res2, err2 = env.run_action("barad_new", { origin = "api" }, {
+    project = "proj_pay",
+    agent = "claude",
+    name = "Stripe webhook retry",
+    no_repos = true,
+  })
+  assert_eq(err2, nil)
+  assert_eq(res2.action, "focused")
+  local joined2 = table.concat(captured_new_argv, " ")
+  assert_true(joined2:find("--no-repos", 1, true) ~= nil)
+  assert_true(joined2:find("--name Stripe webhook retry", 1, true) ~= nil)
 end)
 
-test("barad_new cancels cleanly at name step without creating a session", function()
+test("barad_new cancels cleanly at agent step without creating a session", function()
   local created = false
   local env = new_rex_env({
     ui_responses = {
-      { "claude" }, -- only 1 project -> skips project picker!
-      { nil, "cancelled" }, -- cancel at name input (git repos returned null -> skipped!)
+      { nil, "cancelled" }, -- only 1 project -> skips project picker, cancels at agent picker!
     },
     exec_handler = make_cli_mock({
       {
@@ -1808,6 +1799,16 @@ test("barad_actions share uses plain output (no --json) and queues client.url.op
   assert_eq(res.url, "https://barad.io/share/abc123")
   assert_eq(env.client_queue[1].name, "client.url.open")
   assert_eq(env.client_queue[1].args.url, "https://barad.io/share/abc123")
+
+  -- Idle authenticated session settings should be minimal: no login_agent, no wake, no shell
+  local ids = {}
+  for _, it in ipairs(env.ui_log[1].spec.items) do
+    ids[it.id] = true
+  end
+  assert_eq(ids.login_agent, nil, "must not show Sign in to Agent CLI when already authenticated")
+  assert_eq(ids.wake, nil, "must not show manual Wake Workspace")
+  assert_eq(ids.shell, nil, "must not duplicate Open VM Shell Split in settings")
+  assert_true(ids.rename and ids.move_project and ids.share and ids.archive)
 end)
 
 test("barad_actions surfaces sign-in first when auth_required and archives+closes tab on confirm", function()
