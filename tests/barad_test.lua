@@ -507,6 +507,25 @@ local function new_rex_env(opts)
       end
       env.attached_sessions[sid] = true
       return { view = env.sessions[sid] }
+    elseif method == "session.transfer_window" then
+      local src = env.sessions[args.session_id]
+      if not src then return nil, "session_not_found" end
+      local dst = env.sessions[args.to_session_id]
+      if not dst then return nil, "session_not_found" end
+      if src.session_id == dst.session_id then return nil, "bad_request" end
+      local win, idx = find_window(src, args.window_id)
+      if not win then return nil, "not_found" end
+      table.remove(src.windows, idx)
+      if src.active_window_id == win.window_id then
+        src.active_window_id = src.windows[1] and src.windows[1].window_id or nil
+      end
+      dst.windows[#dst.windows + 1] = win
+      if args.focus or not dst.active_window_id then
+        dst.active_window_id = win.window_id
+      end
+      src.revision = src.revision + 1
+      dst.revision = dst.revision + 1
+      return { revision = src.revision, to_revision = dst.revision }
     elseif method == "session.create" then
       validate_label(args.label, "session.create label")
       local sid = gen_id("session")
@@ -700,26 +719,6 @@ local function new_rex_env(opts)
       blk.label = args.label
       s.revision = s.revision + 1
       return { revision = s.revision }
-    end,
-    transfer_window = function(args)
-      local src, err = resolve_sid(args)
-      if not src then return nil, err end
-      local dst = env.sessions[args.to_session_id]
-      if not dst then return nil, "session_not_found" end
-      if src.session_id == dst.session_id then return nil, "bad_request" end
-      local win, idx = find_window(src, args.window_id)
-      if not win then return nil, "not_found" end
-      table.remove(src.windows, idx)
-      if src.active_window_id == win.window_id then
-        src.active_window_id = src.windows[1] and src.windows[1].window_id or nil
-      end
-      dst.windows[#dst.windows + 1] = win
-      if args.focus or not dst.active_window_id then
-        dst.active_window_id = win.window_id
-      end
-      src.revision = src.revision + 1
-      dst.revision = dst.revision + 1
-      return { revision = dst.revision }
     end,
   }
 
@@ -923,6 +922,28 @@ local SAMPLE_REPOS = {
 local function make_cli_mock(handlers)
   return function(argv)
     local joined = table.concat(argv, " ")
+    if argv[2] == "sessions" and argv[3] == "list" and joined:find("--with-projects", 1, true) then
+      local sreply, preply
+      for _, h in ipairs(handlers) do
+        if not sreply and h.match(argv, joined) then
+          sreply = h.reply(argv, joined)
+        end
+        local pargv = { argv[1], "projects", "list", "--json" }
+        if not preply and h.match(pargv, table.concat(pargv, " ")) then
+          preply = h.reply(pargv, table.concat(pargv, " "))
+        end
+      end
+      if sreply then
+        if not sreply.ok then
+          return sreply
+        end
+        local sjson = sreply.stdout and sreply.stdout:gsub("^%s+", ""):gsub("%s+$", "") or "[]"
+        if sjson == "null" or sjson == "" then sjson = "[]" end
+        local pjson = (preply and preply.ok and preply.stdout) and preply.stdout:gsub("^%s+", ""):gsub("%s+$", "") or "[]"
+        if pjson == "null" or pjson == "" then pjson = "[]" end
+        return { ok = true, code = 0, stdout = '{"sessions":' .. sjson .. ',"projects":' .. pjson .. '}\n', stderr = "" }
+      end
+    end
     for _, h in ipairs(handlers) do
       if h.match(argv, joined) then
         return h.reply(argv, joined)
@@ -1278,6 +1299,55 @@ test("barad_switch focuses existing open tab (no duplicate), refreshes label, an
   -- Picker should list it at top and mark it as open ("● awake")
   local pick_items = env.ui_log[1].spec.items
   assert_eq(pick_items[1].detail, "● awake")
+  -- Single `barad sessions list --with-projects --json` spawn (no second `projects list` spawn!)
+  assert_eq(#env.exec_log, 1)
+  assert_true(table.concat(env.exec_log[1].argv, " "):find("--with-projects", 1, true) ~= nil)
+end)
+
+test("barad_switch with focus=false reconciles moved project section without stealing focus", function()
+  local moved_sessions = {
+    {
+      session_id = "session-0123456789abcdef0123456789abcdef",
+      name = "Checkout moved on web",
+      agent = "claude",
+      runtime_version = 2,
+      agent_authenticated = true,
+      machine_status = "hydrated",
+      project_id = "proj_web",
+    },
+  }
+  local env = new_rex_env({
+    exec_handler = make_cli_mock({
+      {
+        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
+        reply = function() return { ok = true, code = 0, stdout = json.encode(moved_sessions), stderr = "" } end,
+      },
+      {
+        match = function(a) return a[2] == "projects" and a[3] == "list" end,
+        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
+      },
+    }),
+  })
+  local pay_sess = env.seed_session("Barad · Payments", {
+    {
+      label = "Fix flaky checkout",
+      blocks = { { label = "barad · claude · session-0123456789abcdef0123456789abcdef" } },
+    },
+  })
+  local orig_wid = pay_sess.windows[1].window_id
+  load_plugin_fresh(env)
+
+  local res, err = env.run_action("barad_switch", { client_id = "client:mac1", origin = "key" }, {
+    session = "session-0123456789abcdef0123456789abcdef",
+    focus = false,
+  })
+  assert_eq(err, nil)
+  assert_eq(res.action, "reconciled")
+  assert_eq(res.window_id, orig_wid)
+  assert_eq(#pay_sess.windows, 0)
+  assert_eq(env.sessions[res.rex_session_id].label, "Barad · Web")
+  assert_eq(env.sessions[res.rex_session_id].windows[1].label, "Checkout moved on web")
+  assert_eq(#env.client_queue, 0, "focus=false must not queue session.select")
 end)
 
 test("barad_switch handles unauthenticated onboarding with floating barad login pane", function()

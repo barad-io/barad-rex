@@ -2,7 +2,7 @@
 
 Native [Rex](https://www.superlogical.com/rex) Lua 5.1 plugin for [Barad](https://barad.io): open Barad sessions on demand in Rex's sidebar (grouped by project), launch each tab in single-session embedded mode (`barad --single`) so `barad` keeps its own Rex tab title synced automatically, open VM shell splits (`barad shell`) with `Cmd+D`, and resume open sessions across `rex-server` restarts.
 
-Requires the [`barad` CLI](https://github.com/barad-io/barad) `>= v0.8.32` (auto-detected from `~/.local/bin/barad`, `/opt/homebrew/bin/barad`, `/usr/local/bin/barad`, or `PATH`).
+Requires the [`barad` CLI](https://github.com/barad-io/barad) `>= v0.8.33` (auto-detected from `~/.local/bin/barad`, `/opt/homebrew/bin/barad`, `/usr/local/bin/barad`, or `PATH`).
 
 ## Install
 

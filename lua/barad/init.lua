@@ -296,6 +296,30 @@ local function exec_barad_json(cfg, args, expect_list)
   return decoded, nil, nil
 end
 
+local function normalize_projects(raw)
+  local list = {}
+  local by_id = {
+    [DEFAULT_PROJECT_ID] = { project_id = DEFAULT_PROJECT_ID, name = "Default", repositories = {} },
+  }
+  local has_default = false
+  if type(raw) == "table" then
+    for i = 1, #raw do
+      local p = raw[i]
+      if type(p) == "table" and is_non_empty(p.project_id) then
+        list[#list + 1] = p
+        by_id[p.project_id] = p
+        if p.project_id == DEFAULT_PROJECT_ID then
+          has_default = true
+        end
+      end
+    end
+  end
+  if not has_default then
+    table.insert(list, 1, by_id[DEFAULT_PROJECT_ID])
+  end
+  return list, by_id
+end
+
 local function fetch_sessions(cfg, opts)
   local args = { "sessions", "list" }
   if opts and is_non_empty(opts.project) then
@@ -308,27 +332,32 @@ local function fetch_sessions(cfg, opts)
   return exec_barad_json(cfg, args, true)
 end
 
+-- Fetch sessions and open projects in a single `barad` invocation (the CLI
+-- fetches both in parallel over one TLS connection, avoiding a second spawn).
+local function fetch_sessions_and_projects(cfg, opts)
+  local args = { "sessions", "list", "--with-projects" }
+  if opts and is_non_empty(opts.project) then
+    args[#args + 1] = "--project"
+    args[#args + 1] = opts.project
+  end
+  if opts and opts.include_archived then
+    args[#args + 1] = "--archived"
+  end
+  local data, kind, msg = exec_barad_json(cfg, args, false)
+  if kind ~= nil then
+    return nil, nil, nil, kind, msg
+  end
+  local sessions = (type(data) == "table" and type(data.sessions) == "table") and data.sessions or {}
+  local projects, by_id = normalize_projects(type(data) == "table" and data.projects or nil)
+  return sessions, projects, by_id, nil, nil
+end
+
 local function fetch_projects(cfg)
-  local list, kind, msg = exec_barad_json(cfg, { "projects", "list" }, true)
+  local raw, kind, msg = exec_barad_json(cfg, { "projects", "list" }, true)
   if kind ~= nil then
     return nil, nil, kind, msg
   end
-  local by_id = {
-    [DEFAULT_PROJECT_ID] = { project_id = DEFAULT_PROJECT_ID, name = "Default", repositories = {} },
-  }
-  local has_default = false
-  for i = 1, #list do
-    local p = list[i]
-    if type(p) == "table" and is_non_empty(p.project_id) then
-      by_id[p.project_id] = p
-      if p.project_id == DEFAULT_PROJECT_ID then
-        has_default = true
-      end
-    end
-  end
-  if not has_default then
-    table.insert(list, 1, by_id[DEFAULT_PROJECT_ID])
-  end
+  local list, by_id = normalize_projects(raw)
   return list, by_id, nil, nil
 end
 
@@ -631,8 +660,10 @@ local function select_rex_window(ctx, rex_session_id, window_id)
 end
 
 -- Open a Barad session in Rex (in single-session embedded mode), or focus and
--- reconcile its existing tab.
-local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
+-- reconcile its existing tab. Pass `should_focus = false` to move/relabel a
+-- live tab without stealing focus.
+local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id, should_focus)
+  local focus = (should_focus ~= false)
   local wlabel = window_label_for(cfg, session, projects_by_id)
   local blabel = tui_block_label(session)
   local desired_section = (cfg.section_mode ~= "current")
@@ -646,11 +677,11 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
     if desired_section and trim(existing.rex_session_label):lower() ~= trim(desired_section):lower() then
       local dest_sid = ensure_rex_session_for_transfer(ws, desired_section)
       if dest_sid and dest_sid ~= rex_sid then
-        local _, terr = rex.session.transfer_window({
+        local _, terr = rex.call("session.transfer_window", {
           session_id = rex_sid,
           window_id = existing.window_id,
           to_session_id = dest_sid,
-          focus = true,
+          focus = focus,
         })
         if terr == nil then
           rex_sid = dest_sid
@@ -675,9 +706,11 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       })
       existing.block_label = blabel
     end
-    select_rex_window(ctx, rex_sid, existing.window_id)
+    if focus then
+      select_rex_window(ctx, rex_sid, existing.window_id)
+    end
     return {
-      action = "focused",
+      action = focus and "focused" or "reconciled",
       barad_session_id = session.session_id,
       rex_session_id = rex_sid,
       window_id = existing.window_id,
@@ -703,7 +736,7 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       session_id = target_sid,
       window_label = wlabel,
       layout = layout,
-      focus = true,
+      focus = focus,
     })
     if not w then
       error("Failed to open Barad tab: " .. tostring(err), 0)
@@ -741,7 +774,7 @@ local function open_or_focus_session(cfg, ctx, ws, session, projects_by_id)
       label = blabel,
     })
   end
-  if new_wid then
+  if focus and new_wid then
     select_rex_window(ctx, target_sid, new_wid)
   end
 
@@ -1004,12 +1037,16 @@ local function pick_session(sessions, projects_by_id, open_by_barad_id, title)
   })
 end
 
-local function new_session_wizard(cfg, ctx, args, ws)
-  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
-  if pkind == "auth" then
-    return prompt_login_flow(cfg, ctx, ws)
-  elseif pkind ~= nil then
-    error(pmsg, 0)
+local function new_session_wizard(cfg, ctx, args, ws, prefetched_projects, prefetched_by_id)
+  local projects, projects_by_id = prefetched_projects, prefetched_by_id
+  if not projects or not projects_by_id then
+    local pkind, pmsg
+    projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
+    if pkind == "auth" then
+      return prompt_login_flow(cfg, ctx, ws)
+    elseif pkind ~= nil then
+      error(pmsg, 0)
+    end
   end
 
   -- 1. Project
@@ -1262,7 +1299,7 @@ end
 -- run contextual commands from one picker.
 local function run_switch(cfg, ctx, args)
   local ws = scan_workspace(ctx)
-  local sessions, skind, smsg = fetch_sessions(cfg, {
+  local sessions, projects, projects_by_id, skind, smsg = fetch_sessions_and_projects(cfg, {
     project = args.project,
     include_archived = args.include_archived == true,
   })
@@ -1272,17 +1309,12 @@ local function run_switch(cfg, ctx, args)
     error(smsg, 0)
   end
 
-  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
-  if pkind ~= nil then
-    error(pmsg, 0)
-  end
-
   if is_non_empty(args.session) then
     local target = find_session(sessions, args.session)
     if not target then
       error("No Barad session matched `" .. args.session .. "`", 0)
     end
-    return open_or_focus_session(cfg, ctx, ws, target, projects_by_id)
+    return open_or_focus_session(cfg, ctx, ws, target, projects_by_id, args.focus ~= false)
   end
 
   local active_id = detect_active_barad_id(ctx, ws, sessions)
@@ -1298,7 +1330,7 @@ local function run_switch(cfg, ctx, args)
     return handle_ui_miss(why, detail)
   end
   if picked == "__new__" then
-    return new_session_wizard(cfg, ctx, { project = args.project }, ws)
+    return new_session_wizard(cfg, ctx, { project = args.project }, ws, projects, projects_by_id)
   end
   local cmd_name = picked:match("^__cmd__:(.+)$")
   if cmd_name then
@@ -1620,15 +1652,11 @@ end
 
 local function run_shell(cfg, ctx, args)
   local ws = scan_workspace(ctx)
-  local sessions, skind, smsg = fetch_sessions(cfg, {})
+  local sessions, _, projects_by_id, skind, smsg = fetch_sessions_and_projects(cfg, {})
   if skind == "auth" then
     return prompt_login_flow(cfg, ctx, ws)
   elseif skind ~= nil then
     error(smsg, 0)
-  end
-  local _, projects_by_id, pkind, pmsg = fetch_projects(cfg)
-  if pkind ~= nil then
-    error(pmsg, 0)
   end
 
   local target, early = resolve_target_session(
@@ -1838,15 +1866,11 @@ end
 
 local function run_actions(cfg, ctx, args)
   local ws = scan_workspace(ctx)
-  local sessions, skind, smsg = fetch_sessions(cfg, {})
+  local sessions, projects, projects_by_id, skind, smsg = fetch_sessions_and_projects(cfg, {})
   if skind == "auth" then
     return prompt_login_flow(cfg, ctx, ws)
   elseif skind ~= nil then
     error(smsg, 0)
-  end
-  local projects, projects_by_id, pkind, pmsg = fetch_projects(cfg)
-  if pkind ~= nil then
-    error(pmsg, 0)
   end
 
   local target, early = resolve_target_session(
@@ -1955,6 +1979,7 @@ function M.setup(opts, _ctx)
       session = "string?",
       project = "string?",
       include_archived = "boolean?",
+      focus = "boolean?",
     },
     run = function(ctx, args)
       return run_switch(cfg, ctx, args or {})
