@@ -1014,20 +1014,21 @@ end)
 -- 2. Setup, Amber compatibility, keybindings, and resume.trust
 -- ---------------------------------------------------------------------------
 
-test("setup registers all 8 actions, clean 5-item barad mode (no login clutter), split hooks, and compatible resume.trust.barad", function()
+test("setup registers all 7 actions, clean 4-item barad mode, split hooks, and compatible resume.trust.barad", function()
   local env = new_rex_env()
   load_plugin_fresh(env, { bin = "barad" }, { name = "barad-io/barad-rex", dir = "/tmp/p", module_dir = "/tmp/p" })
 
   for _, name in ipairs({
     "barad_switch", "barad_new", "barad_split", "barad_shell", "barad_actions",
-    "barad_sync", "barad_login", "barad_menu",
+    "barad_login", "barad_menu",
   }) do
     assert_true(env.actions[name] ~= nil, "missing action " .. name)
     assert_eq(env.actions[name].category, "Barad")
   end
+  assert_eq(env.actions["barad_sync"], nil)
   assert_true(env.modes.barad ~= nil and env.modes.barad.exclusive == true, "barad mode must be exclusive")
-  -- 1 leader (client.mode.enter) + 5 direct mode bindings (no login clutter) + 7 smart split = 13 total
-  assert_eq(#env.bindings, 13)
+  -- 1 leader (client.mode.enter) + 4 direct mode bindings + 7 smart split = 12 total
+  assert_eq(#env.bindings, 12)
   assert_eq(env.bindings[1].key, "alt+cmd+b")
   assert_eq(env.bindings[1].target, "client.mode.enter")
   assert_eq(env.bindings[1].args.name, "barad")
@@ -1036,25 +1037,24 @@ test("setup registers all 8 actions, clean 5-item barad mode (no login clutter),
   assert_eq(env.bindings[2].target, "barad_switch")
   assert_eq(env.bindings[3].key, "barad/n")
   assert_eq(env.bindings[3].target, "barad_new")
-  assert_eq(env.bindings[4].key, "barad/r")
-  assert_eq(env.bindings[4].target, "barad_sync")
-  assert_eq(env.bindings[5].key, "barad/,")
-  assert_eq(env.bindings[5].target, "barad_actions")
-  assert_eq(env.bindings[6].key, "barad/s")
-  assert_eq(env.bindings[6].target, "barad_shell")
-  assert_eq(env.bindings[7].key, "cmd+d")
-  assert_eq(env.bindings[7].target, "barad_split")
-  assert_eq(env.bindings[7].args.direction, "right")
-  assert_eq(env.bindings[13].key, "cmd+enter")
-  assert_eq(env.bindings[13].target, "barad_split")
-  assert_eq(env.bindings[13].args.direction, "auto")
+  assert_eq(env.bindings[4].key, "barad/,")
+  assert_eq(env.bindings[4].target, "barad_actions")
+  assert_eq(env.bindings[5].key, "barad/s")
+  assert_eq(env.bindings[5].target, "barad_shell")
+  assert_eq(env.bindings[6].key, "cmd+d")
+  assert_eq(env.bindings[6].target, "barad_split")
+  assert_eq(env.bindings[6].args.direction, "right")
+  assert_eq(env.bindings[12].key, "cmd+enter")
+  assert_eq(env.bindings[12].target, "barad_split")
+  assert_eq(env.bindings[12].args.direction, "auto")
 
-  -- Resume rule uses rex.match.id{ prefix = "session-" } (never unknown matcher "name")
+  -- Resume rule uses { bin, "--single", rex.match.id{ prefix = "session-" } }
   local rule = env.settings["resume.trust.barad"]
   assert_true(rule ~= nil and rule.detect == true)
   assert_eq(rule.command[1], "barad")
-  assert_eq(rule.command[2]._rex_matcher, "id")
-  assert_eq(rule.command[2].opts.prefix, "session-")
+  assert_eq(rule.command[2], "--single")
+  assert_eq(rule.command[3]._rex_matcher, "id")
+  assert_eq(rule.command[3].opts.prefix, "session-")
 end)
 
 test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias, keybindings=false, split_opens_shell=false, and relative bin", function()
@@ -1071,11 +1071,11 @@ test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias
     split_opens_shell = false,
     keybindings = { switch = "alt+cmd+p", actions = false },
   })
-  assert_eq(#env2.bindings, 3) -- switch (override), new, sync (actions disabled)
+  assert_eq(#env2.bindings, 2) -- switch (override), new (actions disabled)
   assert_eq(env2.bindings[1].key, "alt+cmd+p")
   assert_eq(env2.bindings[2].key, "alt+b>n")
-  assert_eq(env2.bindings[3].key, "alt+b>r")
-  assert_eq(env2.settings["resume.trust.barad"].command[1], "/opt/homebrew/bin/barad")
+  assert_eq(env2.settings["resume.trust.barad"].command[1], "barad")
+  assert_eq(env2.settings["resume.trust.barad"].command[2], "--single")
 
   local env3 = new_rex_env()
   load_plugin_fresh(env3, { bin = "barad", leader = "alt+b", leader_style = "palette", split_opens_shell = false })
@@ -1089,7 +1089,8 @@ test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias
   assert_eq(cfg4.leader_style, "mode")
   if os.getenv("HOME") then
     assert_eq(cfg4.bin, os.getenv("HOME"):gsub("/+$", "") .. "/.local/bin/barad")
-    assert_eq(env4.settings["resume.trust.barad"].command[1], cfg4.bin)
+    assert_eq(env4.settings["resume.trust.barad"].command[1], "barad")
+    assert_eq(env4.settings["resume.trust.barad"].command[2], "--single")
   end
 end)
 
@@ -1158,7 +1159,8 @@ test("barad_switch creates project section, labels tab & pane, and selects it", 
   assert_eq(blk.options.shell, "none")
   assert_eq(blk.options.login, false)
   assert_eq(blk.options.command[1], "barad")
-  assert_eq(blk.options.command[2], "session-0123456789abcdef0123456789abcdef")
+  assert_eq(blk.options.command[2], "--single")
+  assert_eq(blk.options.command[3], "session-0123456789abcdef0123456789abcdef")
   assert_eq(env.client_queue[1].name, "session.select")
   assert_eq(env.client_queue[1].args.session_id, res.rex_session_id)
   assert_eq(env.client_queue[1].args.window_id, res.window_id)
@@ -1866,128 +1868,6 @@ test("barad_actions surfaces sign-in first when auth_required and archives+close
   assert_eq(err2, nil)
   assert_eq(res2.action, "archived")
   assert_eq(#pay2.windows, 0, "archived session's Rex tab should close")
-end)
-
--- ---------------------------------------------------------------------------
--- 7. barad_sync: first-run sidebar population, reconcile labels & project transfers
--- ---------------------------------------------------------------------------
-
-test("barad_sync on first run populates sidebar sessions across projects and focuses the top session", function()
-  local env = new_rex_env({
-    exec_handler = make_cli_mock({
-      {
-        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_SESSIONS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "projects" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-    }),
-  })
-  load_plugin_fresh(env, { bin = "barad" })
-
-  -- First run: 0 Barad tabs open -> sync opens all 3 sessions across Payments & Barad, and selects the top one!
-  local res, err = env.run_action("barad_sync", { client_id = "client:mac1", origin = "key" }, {})
-  assert_eq(err, nil)
-  assert_eq(res.opened, 3)
-  assert_eq(res.updated, 0)
-  assert_eq(res.moved, 0)
-  assert_eq(#env.session_order, 2, "should create 'Barad · Payments' and 'Barad' sections")
-  assert_eq(#env.client_queue, 1, "should focus only the top session once on first run")
-  assert_eq(env.client_queue[1].name, "session.select")
-
-  -- Second run when tabs are already open -> idempotent, does not steal focus
-  env.client_queue = {}
-  local res2, err2 = env.run_action("barad_sync", { client_id = "client:mac1", origin = "key" }, {})
-  assert_eq(err2, nil)
-  assert_eq(res2.opened, 0)
-  assert_eq(#env.client_queue, 0)
-end)
-
-test("barad_switch offers one-click Populate sidebar on first use when 0 Barad tabs are open", function()
-  local env = new_rex_env({
-    ui_responses = { { "__sync__" } },
-    exec_handler = make_cli_mock({
-      {
-        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_SESSIONS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "projects" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-    }),
-  })
-  load_plugin_fresh(env, { bin = "barad" })
-  local res, err = env.run_action("barad_switch", { client_id = "client:mac1", origin = "key" }, {})
-  assert_eq(err, nil)
-  assert_eq(env.ui_log[1].spec.items[2].id, "__sync__")
-  assert_eq(res.opened, 3)
-end)
-
-test("barad_sync reconciles drifted labels, transfers moved tabs, and honors open=active / open=none", function()
-  local env = new_rex_env({
-    exec_handler = make_cli_mock({
-      {
-        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_SESSIONS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "projects" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-    }),
-  })
-  -- Open ses_search (now in Default) inside wrong section ("Barad · Web") with stale title
-  local wrong = env.seed_session("Barad · Web", {
-    { label = "Old stale title", blocks = { { label = "barad · grok · ses_search" } } },
-  })
-  load_plugin_fresh(env, { bin = "barad" })
-  local res, err = env.run_action("barad_sync", { origin = "api" }, { open_active = true })
-  assert_eq(err, nil)
-  assert_eq(res.moved, 1, "ses_search should transfer from Barad · Web -> Barad")
-  assert_eq(res.updated, 1, "ses_search stale title should update")
-  -- Both working session-0123... and auth_required ses_sdk are active -> opened = 2
-  assert_eq(res.opened, 2)
-  assert_eq(#wrong.windows, 0)
-end)
-
--- ---------------------------------------------------------------------------
--- 8. barad_watch.lua live OSC 7501 title sync script
--- ---------------------------------------------------------------------------
-
-test("barad_watch.lua updates owning window label on OSC 7501 program_status_changed", function()
-  local env = new_rex_env()
-  local s = env.seed_session("Barad", {
-    { label = "brisk otter", blocks = { { label = "barad · claude · session-abc" } } },
-  })
-  local bid = s.windows[1].layers[1].blocks[1].block_id
-
-  _G.rex = env.rex
-  env.phase = "script"
-  assert(loadfile(rex_root .. "barad_watch.lua"))()
-
-  local handlers = env.event_handlers["terminal.program_status_changed"]
-  assert_true(handlers and #handlers == 1)
-
-  -- Ignore non-barad app
-  handlers[1]({ session_id = s.session_id, block_id = bid }, {
-    record = { app = "claude", title = "Other App" },
-  })
-  assert_eq(s.windows[1].label, "brisk otter")
-
-  -- Ignore generic "barad" title
-  handlers[1]({ session_id = s.session_id, block_id = bid }, {
-    record = { app = "barad", title = "barad" },
-  })
-  assert_eq(s.windows[1].label, "brisk otter")
-
-  -- Update on real Barad auto-title (including control chars stripped)
-  handlers[1]({ session_id = s.session_id, block_id = bid }, {
-    record = { app = "barad", title = "Fix\nauth\tcallback" },
-  })
-  assert_eq(s.windows[1].label, "Fix auth callback")
 end)
 
 -- ---------------------------------------------------------------------------
