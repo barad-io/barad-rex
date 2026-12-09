@@ -1014,46 +1014,52 @@ end)
 -- 2. Setup, Amber compatibility, keybindings, and resume.trust
 -- ---------------------------------------------------------------------------
 
-test("setup registers all 10 actions, exclusive barad mode, leader overlay + split hooks, and resume.trust.barad", function()
+test("setup registers all 8 actions, exclusive barad mode with direct action bindings, split hooks, and compatible resume.trust.barad", function()
   local env = new_rex_env()
   load_plugin_fresh(env, {}, { name = "barad-io/barad-rex", dir = "/tmp/p", module_dir = "/tmp/p" })
 
   for _, name in ipairs({
     "barad_switch", "barad_new", "barad_split", "barad_shell", "barad_actions",
-    "barad_sync", "barad_login", "barad_leader", "barad_leader_dispatch", "barad_leader_cancel",
+    "barad_sync", "barad_login", "barad_menu",
   }) do
     assert_true(env.actions[name] ~= nil, "missing action " .. name)
     assert_eq(env.actions[name].category, "Barad")
   end
   assert_true(env.modes.barad ~= nil and env.modes.barad.exclusive == true, "barad mode must be exclusive")
-  -- 1 leader + 6 mode dispatch + 1 mode esc + 7 smart split = 15 total
-  assert_eq(#env.bindings, 15)
+  -- 1 leader (client.mode.enter) + 6 direct mode bindings + 7 smart split = 14 total
+  assert_eq(#env.bindings, 14)
   assert_eq(env.bindings[1].key, "alt+cmd+b")
-  assert_eq(env.bindings[1].target, "barad_leader")
+  assert_eq(env.bindings[1].target, "client.mode.enter")
+  assert_eq(env.bindings[1].args.name, "barad")
+  assert_eq(env.bindings[1].args.once, true)
   assert_eq(env.bindings[2].key, "barad/p")
-  assert_eq(env.bindings[2].target, "barad_leader_dispatch")
-  assert_eq(env.bindings[2].args.target, "switch")
+  assert_eq(env.bindings[2].target, "barad_switch")
   assert_eq(env.bindings[3].key, "barad/n")
+  assert_eq(env.bindings[3].target, "barad_new")
   assert_eq(env.bindings[4].key, "barad/,")
+  assert_eq(env.bindings[4].target, "barad_actions")
   assert_eq(env.bindings[5].key, "barad/s")
+  assert_eq(env.bindings[5].target, "barad_shell")
   assert_eq(env.bindings[6].key, "barad/l")
+  assert_eq(env.bindings[6].target, "barad_login")
   assert_eq(env.bindings[7].key, "barad/r")
-  assert_eq(env.bindings[8].key, "barad/esc")
-  assert_eq(env.bindings[8].target, "barad_leader_cancel")
-  assert_eq(env.bindings[9].key, "cmd+d")
-  assert_eq(env.bindings[9].target, "barad_split")
-  assert_eq(env.bindings[9].args.direction, "right")
-  assert_eq(env.bindings[15].key, "cmd+enter")
-  assert_eq(env.bindings[15].target, "barad_split")
-  assert_eq(env.bindings[15].args.direction, "auto")
+  assert_eq(env.bindings[7].target, "barad_sync")
+  assert_eq(env.bindings[8].key, "cmd+d")
+  assert_eq(env.bindings[8].target, "barad_split")
+  assert_eq(env.bindings[8].args.direction, "right")
+  assert_eq(env.bindings[14].key, "cmd+enter")
+  assert_eq(env.bindings[14].target, "barad_split")
+  assert_eq(env.bindings[14].args.direction, "auto")
 
+  -- Resume rule uses rex.match.id{ prefix = "session-" } (never unknown matcher "name")
   local rule = env.settings["resume.trust.barad"]
   assert_true(rule ~= nil and rule.detect == true)
   assert_eq(rule.command[1], "barad")
-  assert_eq(rule.command[2]._rex_matcher, "name")
+  assert_eq(rule.command[2]._rex_matcher, "id")
+  assert_eq(rule.command[2].opts.prefix, "session-")
 end)
 
-test("setup honors leader_style=sequence, leader_style=palette, keybindings=false, split_opens_shell=false, and relative bin", function()
+test("setup honors ~/ bin expansion, leader_style=sequence/palette/overlay alias, keybindings=false, split_opens_shell=false, and relative bin", function()
   local env = new_rex_env()
   load_plugin_fresh(env, { keybindings = false, split_opens_shell = false, bin = "./barad" })
   assert_eq(#env.bindings, 0)
@@ -1078,63 +1084,19 @@ test("setup honors leader_style=sequence, leader_style=palette, keybindings=fals
   load_plugin_fresh(env3, { leader = "alt+b", leader_style = "palette", split_opens_shell = false })
   assert_eq(#env3.bindings, 1)
   assert_eq(env3.bindings[1].key, "alt+b")
-  assert_eq(env3.bindings[1].target, "barad_leader")
-  assert_eq(env3.bindings[1].args.style, "palette")
+  assert_eq(env3.bindings[1].target, "barad_menu")
+
+  -- `bin = "~/.local/bin/barad"` expands ~ using HOME so rex.exec and resume.trust both work
+  local env4 = new_rex_env()
+  local _, cfg4 = load_plugin_fresh(env4, { bin = "~/.local/bin/barad", leader_style = "overlay", split_opens_shell = false })
+  assert_eq(cfg4.leader_style, "mode")
+  if os.getenv("HOME") then
+    assert_eq(cfg4.bin, os.getenv("HOME"):gsub("/+$", "") .. "/.local/bin/barad")
+    assert_eq(env4.settings["resume.trust.barad"].command[1], cfg4.bin)
+  end
 end)
 
-test("barad_leader opens floating hint overlay, enters one-shot barad mode, dispatches cleanly, and cancels on esc", function()
-  local env = new_rex_env({
-    ui_responses = { { "ses_search" } },
-    exec_handler = make_cli_mock({
-      {
-        match = function(a) return a[2] == "sessions" and a[3] == "list" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_SESSIONS), stderr = "" } end,
-      },
-      {
-        match = function(a) return a[2] == "projects" and a[3] == "list" end,
-        reply = function() return { ok = true, code = 0, stdout = json.encode(SAMPLE_PROJECTS), stderr = "" } end,
-      },
-    }),
-  })
-  local s = env.seed_session("local", { { label = "zsh", blocks = { { label = "zsh" } } } })
-  local bid = s.windows[1].layers[1].blocks[1].block_id
-  local ctx = { session_id = s.session_id, block_id = bid, client_id = "c1" }
-  load_plugin_fresh(env)
-
-  -- Press leader -> floating hint layer created + client.mode.enter(barad, once=true)
-  local r1, err1 = env.run_action("barad_leader", ctx, {})
-  assert_eq(err1, nil)
-  assert_eq(r1.action, "leader_overlay")
-  assert_eq(#s.windows[1].layers, 2)
-  assert_eq(s.windows[1].layers[2].kind, "floating")
-  assert_eq(s.windows[1].layers[2].blocks[1].label, "barad-hints")
-  assert_eq(env.client_queue[1].name, "client.mode.enter")
-  assert_eq(env.client_queue[1].args.name, "barad")
-  assert_eq(env.client_queue[1].args.once, true)
-
-  -- Pressing leader a second time replaces the old overlay instead of stacking
-  local r1b, err1b = env.run_action("barad_leader", ctx, {})
-  assert_eq(err1b, nil)
-  assert_eq(#s.windows[1].layers, 2)
-
-  -- Press `p` -> barad_leader_dispatch closes hint overlay first, then opens switch picker!
-  local r2, err2 = env.run_action("barad_leader_dispatch", ctx, { target = "switch" })
-  assert_eq(err2, nil)
-  assert_eq(#s.windows[1].layers, 1, "hint overlay must be dismissed on dispatch")
-  assert_eq(r2.action, "opened")
-  assert_eq(r2.barad_session_id, "ses_search")
-
-  -- Re-open leader and cancel with Esc -> closes hint overlay and exits mode
-  local _, err3 = env.run_action("barad_leader", ctx, {})
-  assert_eq(err3, nil)
-  assert_eq(#s.windows[1].layers, 2)
-  local r4, err4 = env.run_action("barad_leader_cancel", ctx, {})
-  assert_eq(err4, nil)
-  assert_eq(r4.closed_layers, 1)
-  assert_eq(#s.windows[1].layers, 1)
-end)
-
-test("barad_leader palette style opens native rex.ui.pick menu and chains into switch", function()
+test("barad_menu palette action opens native rex.ui.pick menu and chains into switch", function()
   local env = new_rex_env({
     ui_responses = {
       { "switch" },      -- leader palette pick
@@ -1152,7 +1114,7 @@ test("barad_leader palette style opens native rex.ui.pick menu and chains into s
     }),
   })
   load_plugin_fresh(env, { leader_style = "palette" })
-  local res, err = env.run_action("barad_leader", { client_id = "c1" }, { style = "palette" })
+  local res, err = env.run_action("barad_menu", { client_id = "c1" }, {})
   assert_eq(err, nil)
   assert_eq(res.action, "opened")
   assert_eq(res.barad_session_id, "ses_search")

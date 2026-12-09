@@ -23,9 +23,9 @@ Copy `lua/barad/init.lua` to `~/.config/rex/barad.lua` and load it from `~/.conf
 
 ```lua
 require("barad").setup({
-  -- bin = "/opt/homebrew/bin/barad",
-  -- leader = "alt+cmd+b",          -- leader key for the Barad shortcut menu
-  -- leader_style = "overlay",      -- "overlay" | "palette" | "sequence"
+  -- bin = "~/.local/bin/barad",
+  -- leader = "alt+cmd+b",          -- leader key for the Barad key mode
+  -- leader_style = "mode",         -- "mode" (Rex native mode HUD) | "palette" | "sequence"
   -- split_opens_shell = true,      -- Cmd+D / Shift+Cmd+D / Cmd+Enter open `barad shell` in Barad tabs
   -- section_mode = "project",      -- "project" | "single" | "current"
   -- section_label = "Barad",
@@ -42,7 +42,7 @@ rex config check && rex config reload
 
 ## Default Shortcuts
 
-Press `alt+cmd+b` to show the floating hint overlay and enter the exclusive one-shot `barad` key mode (press one key — no `Enter` needed — or `Esc` to cancel):
+Press `alt+cmd+b` to enter the exclusive one-shot `barad` key mode — Rex displays its native on-screen hint HUD automatically (press one key, or `Esc` to cancel):
 
 | Key after `alt+cmd+b` | Action | Matches `barad` TUI |
 |---|---|---|

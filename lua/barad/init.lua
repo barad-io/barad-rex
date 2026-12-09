@@ -18,15 +18,14 @@ local MAX_PICK_ITEMS = 2000
 
 local DEFAULT_LEADER = "alt+cmd+b"
 local LEADER_MODE = "barad"
-local HINT_BLOCK_LABEL = "barad-hints"
 
 local LEADER_ENTRIES = {
-  { slot = "switch",  key = "p", title = "Switch Session…",    subtitle = "Pick or open a Barad tab",     hint = "Ctrl+P",    icon = "server",   action = "barad_switch" },
-  { slot = "new",     key = "n", title = "New Session…",       subtitle = "Create a cloud workspace",     hint = "/new",      icon = "plus",     action = "barad_new" },
-  { slot = "actions", key = ",", title = "Session Settings…",  subtitle = "Rename, move, share, archive", hint = "/settings", icon = "gear",     action = "barad_actions" },
-  { slot = "shell",   key = "s", title = "Open VM Shell Split",subtitle = "Attach shell (or Cmd+D)",      hint = "/shell",    icon = "terminal", action = "barad_shell" },
-  { slot = "login",   key = "l", title = "Sign In",            subtitle = "Authenticate with Barad",      hint = "/login",    icon = "person",   action = "barad_login" },
-  { slot = "sync",    key = "r", title = "Sync Sidebar",       subtitle = "Refresh tab labels & sections",hint = "sync",      icon = "clock",    action = "barad_sync" },
+  { slot = "switch",  key = "p", title = "Switch Session…",    subtitle = "Pick or open a Barad tab",      hint = "Ctrl+P",    icon = "server",   action = "barad_switch" },
+  { slot = "new",     key = "n", title = "New Session…",       subtitle = "Create a cloud workspace",      hint = "/new",      icon = "plus",     action = "barad_new" },
+  { slot = "actions", key = ",", title = "Session Settings…",  subtitle = "Rename, move, share, archive",  hint = "/settings", icon = "gear",     action = "barad_actions" },
+  { slot = "shell",   key = "s", title = "Open VM Shell Split",subtitle = "Attach shell (or Cmd+D)",       hint = "/shell",    icon = "terminal", action = "barad_shell" },
+  { slot = "login",   key = "l", title = "Sign In",            subtitle = "Authenticate with Barad",       hint = "/login",    icon = "person",   action = "barad_login" },
+  { slot = "sync",    key = "r", title = "Sync Sidebar",       subtitle = "Refresh tab labels & sections", hint = "sync",      icon = "clock",    action = "barad_sync" },
 }
 
 local DEFAULT_KEY_SUFFIXES = {
@@ -1886,7 +1885,7 @@ local function run_sync(cfg, ctx, args)
 end
 
 -- ---------------------------------------------------------------------------
--- Leader hint overlay & exclusive one-shot `barad` key mode
+-- Leader mode & optional command-palette menu
 -- ---------------------------------------------------------------------------
 
 local function resolve_leader_entries(cfg)
@@ -1911,79 +1910,6 @@ local function resolve_leader_entries(cfg)
   return entries
 end
 
-local function utf8_len(s)
-  local _, n = s:gsub("[^\128-\191]", "")
-  return n
-end
-
--- Build a compact ANSI-styled hint card for the floating leader overlay.
--- Uses standard ANSI attributes (bold / dim / cyan / yellow) so it stays
--- legible on both dark and light Rex themes.
-local function render_leader_hints(cfg, entries)
-  local esc = "\27"
-  local reset = esc .. "[0m"
-  local bold = esc .. "[1m"
-  local dim = esc .. "[2m"
-  local accent = esc .. "[1;36m"
-  local key_col = esc .. "[1;33m"
-  local hide_cursor = esc .. "[?25l" .. esc .. "[H" .. esc .. "[2J"
-
-  local lines = {}
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "  " .. accent .. "BARAD" .. reset .. "  " .. dim .. "(" .. cfg.leader .. ")" .. reset
-  lines[#lines + 1] = "  " .. dim .. string.rep("─", 40) .. reset
-  for i = 1, #entries do
-    local e = entries[i]
-    local k = e.key
-    local pad_k = string.rep(" ", math.max(1, 4 - utf8_len(k)))
-    local title = e.title
-    local pad_t = string.rep(" ", math.max(2, 24 - utf8_len(title)))
-    lines[#lines + 1] = "  " .. key_col .. k .. reset .. pad_k .. bold .. title .. reset .. pad_t .. dim .. e.hint .. reset
-  end
-  lines[#lines + 1] = "  " .. dim .. string.rep("─", 40) .. reset
-  lines[#lines + 1] = "  " .. dim .. "esc   Cancel   ·   Cmd+D  VM Shell Split" .. reset
-  return hide_cursor .. table.concat(lines, "\r\n")
-end
-
--- Close any floating `barad-hints` overlay layer in the caller's session.
-local function close_hint_layers(ctx)
-  local sid = ctx and ctx.session_id
-  if not is_non_empty(sid) then
-    return 0
-  end
-  local view = rex.session.view({ session_id = sid })
-  if type(view) ~= "table" or type(view.windows) ~= "table" then
-    return 0
-  end
-  local closed = 0
-  for wi = 1, #view.windows do
-    local layers = type(view.windows[wi].layers) == "table" and view.windows[wi].layers or {}
-    for li = 1, #layers do
-      local layer = layers[li]
-      if layer.kind == "floating" and is_non_empty(layer.layer_id) then
-        local blocks = type(layer.blocks) == "table" and layer.blocks or {}
-        local is_hint = false
-        for bi = 1, #blocks do
-          if blocks[bi].label == HINT_BLOCK_LABEL then
-            is_hint = true
-            break
-          end
-        end
-        if is_hint then
-          local _, err = rex.session.close_layer({
-            session_id = sid,
-            layer_id = layer.layer_id,
-          })
-          if err == nil then
-            closed = closed + 1
-          end
-        end
-      end
-    end
-  end
-  return closed
-end
-
 local function dispatch_leader_target(cfg, ctx, target)
   if target == "switch" then
     return run_switch(cfg, ctx, {})
@@ -2005,7 +1931,8 @@ local function dispatch_leader_target(cfg, ctx, target)
   error("Unknown Barad leader target: " .. tostring(target), 0)
 end
 
-local function run_leader_palette(cfg, ctx, entries)
+local function run_leader_palette(cfg, ctx)
+  local entries = resolve_leader_entries(cfg)
   local items = {}
   for i = 1, #entries do
     local e = entries[i]
@@ -2028,79 +1955,20 @@ local function run_leader_palette(cfg, ctx, entries)
   return dispatch_leader_target(cfg, ctx, picked)
 end
 
-local function run_leader(cfg, ctx, args)
-  local entries = resolve_leader_entries(cfg)
-  local style = (args and is_non_empty(args.style)) and args.style or cfg.leader_style
-
-  if style == "palette" then
-    return run_leader_palette(cfg, ctx, entries)
-  end
-
-  -- Default ("overlay"): show a compact floating hint card in the active window
-  -- and enter the exclusive one-shot `barad` key mode so the next single key
-  -- executes immediately without needing Enter.
-  close_hint_layers(ctx)
-  local info = inspect_current_window(ctx)
-  if info and is_non_empty(info.rex_session_id) and is_non_empty(info.window_id) then
-    local text = render_leader_hints(cfg, entries)
-    local ttl = tostring(cfg.leader_timeout or 30)
-    local layout = make_terminal_block(
-      { "sh", "-c", 'printf "%s" "$1"; exec sleep ' .. ttl, "_", text },
-      true
-    )
-    local layer, err = rex.session.new_layer({
-      session_id = info.rex_session_id,
-      window_id = info.window_id,
-      bounds = cfg.leader_bounds,
-      layout = layout,
-      focus = false,
-    })
-    if layer then
-      local bid = first_block_id(layer)
-      if bid then
-        rex.session.set_block_label({
-          session_id = info.rex_session_id,
-          block_id = bid,
-          label = HINT_BLOCK_LABEL,
-        })
-      end
-      safe_client_queue(ctx, "client.mode.enter", {
-        name = LEADER_MODE,
-        once = true,
-      })
-      return {
-        action = "leader_overlay",
-        rex_session_id = info.rex_session_id,
-        window_id = info.window_id,
-        layer_id = layer.layer_id,
-        block_id = bid,
-        mode = LEADER_MODE,
-      }
-    end
-    -- If creating a floating layer failed and a client is connected, fall back
-    -- gracefully to the native command palette menu.
-    if not has_interactive_client(ctx) then
-      error("Failed to open Barad leader overlay: " .. tostring(err), 0)
-    end
-  end
-
-  return run_leader_palette(cfg, ctx, entries)
-end
-
-local function run_leader_dispatch(cfg, ctx, args)
-  close_hint_layers(ctx)
-  return dispatch_leader_target(cfg, ctx, args and args.target or "")
-end
-
-local function run_leader_cancel(cfg, ctx, _args)
-  local closed = close_hint_layers(ctx)
-  safe_client_queue(ctx, "client.mode.exit")
-  return { action = "leader_cancelled", closed_layers = closed }
-end
-
 -- ---------------------------------------------------------------------------
 -- Public configuration & registration
 -- ---------------------------------------------------------------------------
+
+local function expand_home(path)
+  if type(path) ~= "string" or path:sub(1, 2) ~= "~/" then
+    return path
+  end
+  local home = (type(os) == "table" and os.getenv) and os.getenv("HOME") or nil
+  if is_non_empty(home) then
+    return home:gsub("/+$", "") .. path:sub(2)
+  end
+  return path
+end
 
 local function build_config(opts)
   opts = type(opts) == "table" and opts or {}
@@ -2109,23 +1977,23 @@ local function build_config(opts)
   if mode ~= "project" and mode ~= "single" and mode ~= "current" then
     mode = "project"
   end
-  local leader_style = opts.leader_style or "overlay"
-  if leader_style ~= "overlay" and leader_style ~= "palette" and leader_style ~= "sequence" then
-    leader_style = "overlay"
+  local leader_style = opts.leader_style or "mode"
+  if leader_style == "overlay" then
+    -- Alias kept for backwards compatibility; Rex renders its native mode HUD.
+    leader_style = "mode"
   end
-  local bounds = (type(opts.leader_bounds) == "table" and #opts.leader_bounds == 4)
-    and opts.leader_bounds
-    or { 0.54, 0.62, 0.44, 0.34 }
+  if leader_style ~= "mode" and leader_style ~= "palette" and leader_style ~= "sequence" then
+    leader_style = "mode"
+  end
+  local bin = is_non_empty(opts.bin) and expand_home(trim(opts.bin)) or "barad"
   local cfg = {
-    bin = is_non_empty(opts.bin) and trim(opts.bin) or "barad",
+    bin = bin,
     timeout = (type(opts.timeout) == "number" and opts.timeout > 0) and opts.timeout or 15,
     section_mode = mode,
     section_label = is_non_empty(opts.section_label) and opts.section_label or "Barad",
     section_prefix = (type(opts.section_prefix) == "string") and opts.section_prefix or "Barad · ",
     leader = is_non_empty(opts.leader) and trim(opts.leader) or DEFAULT_LEADER,
     leader_style = leader_style,
-    leader_bounds = bounds,
-    leader_timeout = (type(opts.leader_timeout) == "number" and opts.leader_timeout > 0) and math.floor(opts.leader_timeout) or 30,
     split_opens_shell = (opts.split_opens_shell == nil) and true or (opts.split_opens_shell == true),
     split_keybindings = opts.split_keybindings,
     shell_split = {
@@ -2231,7 +2099,7 @@ function M.setup(opts, _ctx)
 
   rex.action({
     name = "barad_sync",
-    title = "Barad: Sync Sidebar Labels & Sections",
+    title = "Barad: Sync Sidebar",
     description = "Refresh open Barad tab labels and project sections in Rex's sidebar.",
     category = "Barad",
     keywords = "barad sync refresh sidebar tabs sections labels",
@@ -2258,74 +2126,59 @@ function M.setup(opts, _ctx)
   })
 
   rex.action({
-    name = "barad_leader",
-    title = "Barad: Leader Menu & Hints",
-    description = "Show on-screen Barad shortcut hints and dispatch the next key immediately.",
+    name = "barad_menu",
+    title = "Barad: Command Menu…",
+    description = "Open the Barad command palette menu.",
     category = "Barad",
-    keywords = "barad leader menu hints overlay shortcuts",
-    args = {
-      style = "string?",
-    },
-    run = function(ctx, args)
-      return run_leader(cfg, ctx, args or {})
-    end,
-  })
-
-  rex.action({
-    name = "barad_leader_dispatch",
-    title = "Barad: Leader Dispatch",
-    description = "Dismiss the Barad hint overlay and execute the chosen Barad command.",
-    category = "Barad",
-    args = {
-      target = "string",
-    },
-    run = function(ctx, args)
-      return run_leader_dispatch(cfg, ctx, args or {})
-    end,
-  })
-
-  rex.action({
-    name = "barad_leader_cancel",
-    title = "Barad: Dismiss Leader Hints",
-    description = "Close the Barad leader hint overlay and exit Barad key mode.",
-    category = "Barad",
-    run = function(ctx, args)
-      return run_leader_cancel(cfg, ctx, args or {})
+    keywords = "barad menu leader palette shortcuts",
+    run = function(ctx, _args)
+      return run_leader_palette(cfg, ctx)
     end,
   })
 
   -- Register Program Resume trust rule so `barad <session_id>` tabs survive
   -- rex-server restarts (without matching `barad shell <id>`).
-  if cfg.resume_trust and rex.set and rex.match and rex.match.name and is_trustable_bin(cfg.bin) then
-    rex.set("resume.trust.barad", {
-      command = { cfg.bin, rex.match.name },
-      detect = true,
-    })
+  -- Uses `rex.match.id { prefix = "session-" }` (works for both OSC 7577 and
+  -- `detect = true`, and avoids `rex.match.name` which older Rex builds reject).
+  if cfg.resume_trust and rex.set and rex.match and is_trustable_bin(cfg.bin) then
+    local ok, matcher = pcall(function()
+      return rex.match.id({ prefix = "session-" })
+    end)
+    if not ok or matcher == nil then
+      matcher = rex.match.any
+    end
+    if matcher ~= nil then
+      rex.set("resume.trust.barad", {
+        command = { cfg.bin, matcher },
+        detect = true,
+      })
+    end
   end
 
   -- Register leader keybindings aligned with barad CLI unless disabled.
+  -- In default "mode" style, Rex's native key-mode HUD automatically renders
+  -- all shortcuts when `cfg.leader` is pressed, and Esc exits automatically.
   if cfg.keybindings ~= false then
-    if cfg.leader_style == "overlay" then
+    if cfg.leader_style == "mode" then
       if rex.mode then
         rex.mode(LEADER_MODE, { exclusive = true })
       end
-      rex.bind(cfg.leader, "barad_leader")
+      rex.bind(cfg.leader, "client.mode.enter", { name = LEADER_MODE, once = true })
       local entries = resolve_leader_entries(cfg)
       for i = 1, #entries do
         local e = entries[i]
-        -- Only single-key suffixes belong inside the modal key table; full
-        -- custom chords (containing `+` or `>`) are bound directly instead.
+        -- Single-key suffixes live inside the modal key table; full chords
+        -- (containing `+` or `>`) are bound directly.
         if e.key:find("[+>]") then
           rex.bind(e.key, e.action)
         else
-          rex.bind(LEADER_MODE .. "/" .. e.key, "barad_leader_dispatch", { target = e.slot })
+          rex.bind(LEADER_MODE .. "/" .. e.key, e.action)
         end
       end
-      rex.bind(LEADER_MODE .. "/esc", "barad_leader_cancel")
     elseif cfg.leader_style == "palette" then
-      rex.bind(cfg.leader, "barad_leader", { style = "palette" })
+      rex.bind(cfg.leader, "barad_menu")
     else
-      -- "sequence": silent leader>key sequences with no overlay
+      -- "sequence": silent leader>key sequences
       local kb = type(cfg.keybindings) == "table" and cfg.keybindings or {}
       local ordered = {
         { "switch", "barad_switch" },
