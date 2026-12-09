@@ -26,7 +26,7 @@ require("barad").setup({
   -- bin = "~/.local/bin/barad",    -- auto-detected if omitted
   -- leader = "alt+cmd+b",          -- leader key for the Barad key mode
   -- leader_style = "mode",         -- "mode" (Rex native mode HUD) | "palette" | "sequence"
-  -- sync_open_limit = 8,           -- recent sessions populated by Sync Sidebar (keeps $0/idle)
+  -- sync_open_limit = 8,           -- recent sessions populated by Sync Sidebar
   -- split_opens_shell = true,      -- Cmd+D / Shift+Cmd+D / Cmd+Enter open `barad shell` in Barad tabs
   -- section_mode = "project",      -- "project" | "single" | "current"
   -- section_label = "Barad",
@@ -55,7 +55,7 @@ Press `alt+cmd+b` to enter the exclusive one-shot `barad` key mode — Rex displ
 
 Sign-in happens automatically if `barad` is signed out (and `Barad: Sign In` is always available from Rex's command palette).
 
-Inside any Barad-managed tab, Rex's native split shortcuts (`cmd+d`, `shift+cmd+d`, `cmd+enter`, `shift+cmd+arrows`) automatically open `barad shell <session_id>` (and fall through to normal local splits in non-Barad tabs). Closing the shell split drops the SSH lease so the VM returns to `$0/idle`.
+Inside any Barad-managed tab, Rex's native split shortcuts (`cmd+d`, `shift+cmd+d`, `cmd+enter`, `shift+cmd+arrows`) automatically open `barad shell <session_id>` (and fall through to normal local splits in non-Barad tabs). Closing the shell split lets the VM sleep automatically when idle.
 
 ## Optional Live Title Sync
 

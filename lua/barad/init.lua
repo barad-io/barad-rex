@@ -190,7 +190,7 @@ local function session_status(session)
   if ms == "archived" or ms == "archiving" or is_non_empty(session.archived_at) then
     return "archived", "package", false
   end
-  return "sleeping · $0", "clock", false
+  return "sleeping", "clock", false
 end
 
 local function target_section_label(cfg, session, projects_by_id)
@@ -998,7 +998,7 @@ local function build_session_pick_items(sessions, projects_by_id, open_by_barad_
       items[#items + 1] = {
         id = "__sync__",
         title = "Populate sidebar (" .. tostring(n) .. " sessions)",
-        subtitle = "Open recent Barad sessions across Rex project sections ($0/idle)",
+        subtitle = "Open recent Barad sessions across Rex project sections",
         icon = "folder",
       }
     end
@@ -1635,7 +1635,7 @@ local function run_actions(cfg, ctx, args)
   menu[#menu + 1] = {
     id = "shell",
     title = "Open VM Shell Split",
-    subtitle = "Attach SSH split (closes cleanly to keep $0/idle)",
+    subtitle = "Attach an interactive shell inside this session's VM",
     icon = "terminal",
   }
   menu[#menu + 1] = {
@@ -2192,7 +2192,7 @@ function M.setup(opts, _ctx)
   rex.action({
     name = "barad_shell",
     title = "Barad: Open VM Shell Split",
-    description = "Open an interactive VM shell split beside a Barad session; closing the split preserves $0/idle.",
+    description = "Open an interactive VM shell split beside a Barad session.",
     category = "Barad",
     keywords = "barad shell ssh vm terminal split",
     args = {

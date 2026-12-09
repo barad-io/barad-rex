@@ -999,7 +999,7 @@ test("session_status covers all states with valid Rex icons", function()
     { { machine_status = "hydrating" }, "waking", "clock" },
     { { machine_status = "hydrated", latest_terminal_turn_status = "failed" }, "turn failed", "gear" },
     { { machine_status = "hydrated" }, "awake", "server" },
-    { { machine_status = "dehydrated" }, "sleeping · $0", "clock" },
+    { { machine_status = "dehydrated" }, "sleeping", "clock" },
     { { machine_status = "archived" }, "archived", "package" },
   }
   for _, c in ipairs(cases) do
