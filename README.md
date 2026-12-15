@@ -1,8 +1,18 @@
 # barad-rex
 
-Native [Rex](https://www.superlogical.com/rex) Lua 5.1 plugin for [Barad](https://barad.io): open Barad sessions on demand in Rex's sidebar (grouped by project), launch each tab in single-session embedded mode (`barad --single`) so `barad` keeps its own Rex tab title synced automatically, open VM shell splits (`barad shell`) with `Cmd+D`, and resume open sessions across `rex-server` restarts.
+Native [Rex](https://www.superlogical.com/rex) Lua 5.1 plugin for [Barad](https://barad.io) — persistent cloud Linux VMs (4 vCPU, 8 GiB RAM, 96 GiB disk, <5s wake, $0/hr while sleeping) running unmodified Claude Code, Codex, Antigravity, Grok, and GitHub Copilot. New accounts include $10 in early-adopter credits at [barad.io](https://barad.io).
 
-Requires the [`barad` CLI](https://github.com/barad-io/barad) `>= v0.8.33` (auto-detected from `~/.local/bin/barad`, `/opt/homebrew/bin/barad`, `/usr/local/bin/barad`, or `PATH`).
+Open Barad sessions on demand in Rex's sidebar (grouped by project), run each tab in embedded single-session mode (`barad --single`) with automatic Rex tab title sync and OSC 7501 status badges, split directly into a VM shell (`barad shell`) with `Cmd+D`, and resume open sessions across `rex-server` restarts.
+
+## Prerequisites
+
+Install the [`barad` CLI](https://github.com/barad-io/barad) (`>= v0.8.35`, auto-detected from `~/.local/bin/barad`, `/opt/homebrew/bin/barad`, `/usr/local/bin/barad`, or `PATH`):
+
+```sh
+curl -fsSL https://github.com/barad-io/barad/releases/latest/download/install.sh | sh
+```
+
+You can sign in with `barad login` beforehand, or press `alt+cmd+b` in Rex and the plugin will open a floating sign-in pane automatically.
 
 ## Install
 
@@ -57,3 +67,7 @@ Other notes:
 ```sh
 lua5.1 tests/barad_test.lua
 ```
+
+## License
+
+[MIT](LICENSE)

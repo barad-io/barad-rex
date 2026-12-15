@@ -33,6 +33,7 @@ local HARNESSES = {
   { id = "codex", title = "Codex", subtitle = "OpenAI Codex harness" },
   { id = "agy", title = "Antigravity", subtitle = "Google Antigravity harness" },
   { id = "grok", title = "Grok", subtitle = "xAI Grok harness" },
+  { id = "copilot", title = "GitHub Copilot", subtitle = "GitHub Copilot harness" },
 }
 
 -- ---------------------------------------------------------------------------
@@ -114,6 +115,8 @@ local function harness_of(session)
     return "grok"
   elseif p == "antigravity" then
     return "agy"
+  elseif p == "github" or p == "copilot" then
+    return "copilot"
   elseif is_non_empty(p) then
     return p
   end

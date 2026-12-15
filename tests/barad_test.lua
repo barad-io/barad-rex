@@ -1499,6 +1499,13 @@ test("barad_new streamlined wizard (project -> agent -> immediate open, no repo/
   assert_eq(res.action, "opened")
   assert_eq(res.barad_session_id, "session-new001")
   assert_eq(#env.ui_log, 2, "interactive wizard should only prompt project + agent")
+  local agent_ids = {}
+  for _, item in ipairs(env.ui_log[2].spec.items or {}) do
+    agent_ids[item.id] = true
+  end
+  for _, want in ipairs({ "claude", "codex", "agy", "grok", "copilot" }) do
+    assert_true(agent_ids[want], "missing harness option in barad_new: " .. want)
+  end
   assert_eq(env.sessions[res.rex_session_id].label, "Barad · Payments")
   assert_eq(env.sessions[res.rex_session_id].windows[1].label, "Untitled")
 
