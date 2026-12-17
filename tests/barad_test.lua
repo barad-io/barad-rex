@@ -1503,7 +1503,7 @@ test("barad_new streamlined wizard (project -> agent -> immediate open, no repo/
   for _, item in ipairs(env.ui_log[2].spec.items or {}) do
     agent_ids[item.id] = true
   end
-  for _, want in ipairs({ "claude", "codex", "agy", "grok", "copilot" }) do
+  for _, want in ipairs({ "claude", "codex", "agy", "grok", "copilot", "opencode" }) do
     assert_true(agent_ids[want], "missing harness option in barad_new: " .. want)
   end
   assert_eq(env.sessions[res.rex_session_id].label, "Barad · Payments")
