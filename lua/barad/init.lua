@@ -35,6 +35,7 @@ local HARNESSES = {
   { id = "grok", title = "Grok", subtitle = "xAI Grok harness" },
   { id = "copilot", title = "GitHub Copilot", subtitle = "GitHub Copilot harness" },
   { id = "opencode", title = "OpenCode", subtitle = "OpenCode multi-provider harness" },
+  { id = "muse", title = "Muse Code", subtitle = "Meta Muse Code harness" },
 }
 
 -- ---------------------------------------------------------------------------
@@ -120,6 +121,8 @@ local function harness_of(session)
     return "copilot"
   elseif p == "opencode" then
     return "opencode"
+  elseif p == "meta" or p == "muse" then
+    return "muse"
   elseif is_non_empty(p) then
     return p
   end
