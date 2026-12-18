@@ -1,6 +1,6 @@
 # barad-rex
 
-Native [Rex](https://www.superlogical.com/rex) Lua 5.1 plugin for [Barad](https://barad.io) — persistent cloud Linux VMs (4 vCPU, 8 GiB RAM, 96 GiB disk, <5s wake, $0/hr while sleeping) running unmodified Claude Code, Codex, Antigravity, Grok, and GitHub Copilot. New accounts include $10 in early-adopter credits at [barad.io](https://barad.io).
+Native [Rex](https://www.superlogical.com/rex) Lua 5.1 plugin for [Barad](https://barad.io) — persistent cloud Linux VMs (4 vCPU, 8 GiB RAM, 160 GiB disk, <5s wake, $0/hr while sleeping) running unmodified Claude Code, Codex, Antigravity, Grok, GitHub Copilot, OpenCode, and Muse Code. New accounts include $10 in early-adopter credits at [barad.io](https://barad.io).
 
 Open Barad sessions on demand in Rex's sidebar (grouped by project), run each tab in embedded single-session mode (`barad --single`) with automatic Rex tab title sync and OSC 7501 status badges, split directly into a VM shell (`barad shell`) with `Cmd+D`, and resume open sessions across `rex-server` restarts.
 
